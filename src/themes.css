@@ -681,3 +681,89 @@ select option {
     font-size: 14px;
   }
 }
+
+.app aside button:not(.look, .lookup, .chosen, .target) {
+  color: var(--ink);
+}
+.app[data-theme="white"] .profile svg {
+  color: var(--muted);
+}
+.app[data-theme="white"] .friends i.off {
+  background: #a4aaba;
+}
+.app[data-theme="white"] .graph svg {
+  background-image:
+    linear-gradient(#1b2b4215 1px, transparent 1px),
+    linear-gradient(90deg, #1b2b4215 1px, transparent 1px);
+}
+.app[data-theme="white"] input::placeholder,
+.app[data-theme="white"] textarea::placeholder {
+  color: #606a7b;
+}
+.app[data-theme="white"] .drop:before {
+  opacity: 0.08;
+}
+.app:is([data-theme="aurora"], [data-theme="ember"], [data-theme="tide"])
+  .drop:not(:hover) {
+  background: color-mix(in srgb, var(--base) 42%, transparent);
+}
+.app:is([data-theme="aurora"], [data-theme="ember"], [data-theme="tide"])
+  .ribbons {
+  opacity: 0.6;
+}
+.app .drop .flight,
+.app .art .flight {
+  transform-origin: center;
+}
+.app .profile b {
+  font-size: 14px;
+}
+.app .row small {
+  overflow-wrap: anywhere;
+}
+.app .row .error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.mini {
+  margin-left: auto;
+  color: var(--lime);
+  font-size: 12px;
+}
+.result small {
+  white-space: nowrap;
+  margin-left: auto;
+}
+.app .toast {
+  background: var(--panel);
+  color: var(--ink);
+}
+.app .theme-grid button[aria-pressed="true"] b svg {
+  color: var(--lime);
+}
+.app .dialog.theme {
+  backdrop-filter: none;
+}
+.app .shade:has(.theme) {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  background: transparent;
+}
+@media (max-width: 925px) {
+  .app .profile {
+    padding-inline: 3px;
+    gap: 7px;
+  }
+  .app .stats strong {
+    font-size: 34px;
+  }
+  .app .stats button {
+    padding: 7px;
+  }
+  .app .stats .line {
+    font-size: 13px;
+  }
+}

@@ -323,7 +323,7 @@ function Active({ j, name }: { j: Job; name: string }) {
           </div>
           <div className="line">
             <span className="file">
-              <FileArchive />
+              <Kind file={j.file} />
             </span>
             <div>
               <b title={j.file}>{j.file}</b>
@@ -465,12 +465,14 @@ function App() {
     [test, result] = useState(""),
     [, refresh] = useState(0),
     [drag, highlight] = useState(false);
+  const requestedSearch = useRef("");
   const { props, picker } = useAppearance();
   const [query, filter] = useState(""),
     [scope, scopeTo] = useState("Все"),
     [find, search] = useState("");
   useEffect(() => {
-    filter("");
+    filter(requestedSearch.current);
+    requestedSearch.current = "";
     scopeTo("Все");
   }, [page]);
   useEffect(() => {
@@ -715,9 +717,24 @@ function App() {
     );
   const openFolder = () =>
     invoke("open_downloads").catch((e) => say(String(e)));
+  const foundFiles = find.trim()
+    ? v.history
+        .filter((j) => j.file.toLowerCase().includes(find.trim().toLowerCase()))
+        .slice(0, 5)
+    : [];
   const found = friends.filter(([_, n]) =>
     n.toLowerCase().includes(find.trim().toLowerCase()),
   );
+
+  function showHistory(term: string) {
+    requestedSearch.current = term;
+    show("");
+    if (page === "История") {
+      scopeTo("Все");
+      filter(term);
+      requestedSearch.current = "";
+    } else go("История");
+  }
   function openChat(id: string) {
     select(id);
     enter(id);
@@ -749,13 +766,13 @@ function App() {
         <Ribbons />
         <header data-tauri-drag-region>
           <div data-tauri-drag-region className="grow" />
-          <button onClick={() => win.minimize()}>
+          <button aria-label="Свернуть" onClick={() => win.minimize()}>
             <Minus />
           </button>
-          <button onClick={() => win.toggleMaximize()}>
+          <button aria-label="Развернуть" onClick={() => win.toggleMaximize()}>
             <Square />
           </button>
-          <button onClick={() => win.close()}>
+          <button aria-label="Закрыть Yeet" onClick={() => win.close()}>
             <X />
           </button>
         </header>
@@ -787,6 +804,13 @@ function App() {
               >
                 <Icon />
                 {s}
+                {i === 0 && v.active && page !== "Панель" && (
+                  <span className="mini">
+                    {v.active.size
+                      ? Math.floor((v.active.done * 100) / v.active.size) + "%"
+                      : "…"}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -842,7 +866,11 @@ function App() {
             <Palette />
             Оформление
           </button>
-          <button className="profile" onClick={() => show("settings")}>
+          <button
+            className="profile"
+            title="Настройки"
+            onClick={() => show("settings")}
+          >
             <Avatar name={nick} id="0" />
             <b>{nick}</b>
             <Settings />
@@ -990,7 +1018,7 @@ function App() {
                   <div>
                     <b title={j.file}>{j.file}</b>
                     <small>
-                      {j.incoming ? "От" : "Кому"} ·{" "}
+                      {j.incoming ? "↓ " : "↑ "}
                       {v.contacts[j.peer] || short(j.peer)} · {unit(j.size)}
                       {j.finished
                         ? " · " +
@@ -1004,7 +1032,11 @@ function App() {
                     </small>
                   </div>
                   <span className={j.status} title={j.message}>
-                    {j.message}
+                    {j.status === "done"
+                      ? j.incoming
+                        ? "Получено"
+                        : "Доставлено"
+                      : j.message}
                   </span>
                   {j.status === "done" && <Check />}
                 </div>
@@ -1080,8 +1112,10 @@ function App() {
                     value={find}
                     onChange={(e) => search(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && found.length)
-                        openChat(found[0][0]);
+                      if (e.key === "Enter") {
+                        if (found.length) openChat(found[0][0]);
+                        else showHistory(find);
+                      }
                     }}
                   />
                   {found.map(([id, n]) => (
@@ -1095,14 +1129,18 @@ function App() {
                       <ChevronRight />
                     </button>
                   ))}
-                  <button
-                    className="result"
-                    onClick={() => {
-                      go("История");
-                      show("");
-                      setTimeout(() => filter(find), 50);
-                    }}
-                  >
+                  {foundFiles.map((j) => (
+                    <button
+                      key={j.token}
+                      className="result"
+                      onClick={() => showHistory(j.file)}
+                    >
+                      <Kind file={j.file} />
+                      <b>{j.file}</b>
+                      <small>{unit(j.size)}</small>
+                    </button>
+                  ))}
+                  <button className="result" onClick={() => showHistory(find)}>
                     <Files />
                     Поиск в истории
                   </button>

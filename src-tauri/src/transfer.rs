@@ -216,7 +216,7 @@ impl App {
         }
         String::new()
     }
-    fn route(&self, _ep: &Endpoint, addr: EndpointAddr) -> EndpointAddr {
+    fn route(&self, addr: EndpointAddr) -> EndpointAddr {
         if !addr.is_empty() {
             return addr;
         }
@@ -231,7 +231,7 @@ impl App {
         addr
     }
     async fn connect(&self, ep: &Endpoint, addr: EndpointAddr) -> ResultOf<Connection> {
-        let addr = self.route(ep, addr);
+        let addr = self.route(addr);
         let key = addr.id;
         let first = timeout(Duration::from_secs(5), ep.connect(addr, PROTOCOL)).await;
         if let Ok(Ok(conn)) = first {
@@ -267,6 +267,12 @@ impl App {
         if key == v.id {
             return Err("Это ваш ID".into());
         }
+        if name
+            .as_ref()
+            .is_some_and(|n| n.trim().is_empty() || n.len() > 100)
+        {
+            return Err("Проверьте имя".into());
+        }
         let mut list = v.contacts.clone();
         let mut hints = self.hints.lock().unwrap();
         let mut updated = hints.clone();
@@ -283,9 +289,6 @@ impl App {
         *hints = updated;
         drop(hints);
         if let Some(n) = name {
-            if n.trim().is_empty() || n.len() > 100 {
-                return Err("Проверьте имя".into());
-            }
             list.insert(key, n);
         } else {
             list.remove(&key);
@@ -799,7 +802,17 @@ mod tests {
         fs::write(&file, &data)?;
         let server = b.clone();
         let listen = tokio::spawn(async move { server.listen(eb).await });
+        a.contact(format!("{id}@lan-192.168.10.1:51001"), Some("Bob".into()))?;
+        assert_eq!(
+            a.route(EndpointAddr::new(addr.id))
+                .ip_addrs()
+                .next()
+                .unwrap()
+                .to_string(),
+            "192.168.10.1:51001"
+        );
         a.contact(id.clone(), Some("Bob".into()))?;
+        assert!(a.route(EndpointAddr::new(addr.id)).is_empty());
         for phase in 0..6 {
             if phase == 1 {
                 b.contact(ea.id().to_string(), Some("Alice".into()))?;
