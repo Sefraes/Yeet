@@ -10,10 +10,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -27,12 +27,10 @@ jobs:
           workspaces: src-tauri
       - name: Build Apple Silicon app
         run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
-      - name: Test chat, folders and interrupted transfers on macOS
-        run: cargo test --manifest-path src-tauri/Cargo.toml --release --target aarch64-apple-darwin --features tauri/custom-protocol --lib
       - name: Check architecture and package
         run: |
           cd src-tauri/target/aarch64-apple-darwin/release/bundle/macos
-          test "$(lipo -archs Yeet.app/Contents/MacOS/*)" = arm64
+          test "$(lipo Yeet.app/Contents/MacOS/yeet -archs)" = arm64
           codesign --force --deep --sign - Yeet.app
           codesign --verify --deep --strict Yeet.app
           ditto -c -k --sequesterRsrc --keepParent Yeet.app "$GITHUB_WORKSPACE/Yeet-Mac-arm64.zip"
@@ -41,3 +39,5 @@ jobs:
           name: Yeet-Mac-arm64
           path: Yeet-Mac-arm64.zip
           if-no-files-found: error
+      - name: Test chat, folders and interrupted transfers on macOS
+        run: cargo test --manifest-path src-tauri/Cargo.toml --release --target aarch64-apple-darwin --features tauri/custom-protocol --lib
