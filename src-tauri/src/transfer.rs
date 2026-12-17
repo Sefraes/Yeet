@@ -20,6 +20,8 @@ const PROTOCOL: &[u8] = b"yeet/file/2";
 const WAIT: Duration = Duration::from_secs(120);
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    finished: u64,
     token: u64,
     peer: String,
     file: String,
@@ -41,10 +43,11 @@ pub struct View {
     pub pictures: BTreeMap<String, String>,
     pub latest: BTreeMap<String, u64>,
     pub code: String,
+    pub lan: String,
     pub online: BTreeMap<String, bool>,
     id: String,
     pub error: String,
-    folder: String,
+    pub folder: String,
     contacts: BTreeMap<String, String>,
     active: Option<Job>,
     history: Vec<Job>,
@@ -159,7 +162,8 @@ impl App {
         }
         let probe = tempfile::tempdir_in(path).map_err(|_| "Нет прав на запись в эту папку")?;
         let file = probe.path().join("test");
-        #[cfg(windows)] let unsupported = "Для безопасного сохранения выберите папку на диске NTFS";
+        #[cfg(windows)]
+        let unsupported = "Для безопасного сохранения выберите папку на диске NTFS";
         fs::write(&file, b"").map_err(|_| "Не удалось записать файл")?;
         #[cfg(windows)]
         fs::write(
@@ -167,7 +171,9 @@ impl App {
             b"[ZoneTransfer]\r\nZoneId=3\r\n",
         )
         .map_err(|_| unsupported)?;
-        #[cfg(not(windows))] let unsupported="Папка не поддерживает безопасное сохранение"; fs::hard_link(file, probe.path().join("link")).map_err(|_| unsupported)?;
+        #[cfg(not(windows))]
+        let unsupported = "Папка не поддерживает безопасное сохранение";
+        fs::hard_link(file, probe.path().join("link")).map_err(|_| unsupported)?;
         let mut v = self.view.lock().unwrap();
         save(
             self.dir.join("downloads.json"),
@@ -176,6 +182,20 @@ impl App {
         .map_err(|_| "Не удалось сохранить настройку")?;
         v.folder = path.display().to_string();
         Ok(())
+    }
+    pub fn lan_code(&self) -> String {
+        let Some(ep) = self.endpoint.get() else {
+            return String::new();
+        };
+        let addr = ep.addr();
+        for ip in addr.ip_addrs() {
+            if let std::net::SocketAddr::V4(v4) = ip {
+                if v4.ip().is_private() {
+                    return format!("{}@lan-{}", ep.id(), v4);
+                }
+            }
+        }
+        String::new()
     }
     pub fn code(&self) -> String {
         let Some(ep) = self.endpoint.get() else {
@@ -201,6 +221,9 @@ impl App {
             return addr;
         }
         let hints = self.hints.lock().unwrap();
+        if let Some(ip) = hints.get(&addr.id.to_string()).and_then(|s| lan_hint(s)) {
+            return addr.with_ip_addr(ip.into());
+        }
         if let Some(url) = hints.get(&addr.id.to_string()).and_then(|r| relay_hint(r)) {
             return addr.with_relay_url(url);
         }
@@ -233,7 +256,7 @@ impl App {
     pub fn contact(&self, id: String, name: Option<String>) -> Result<(), String> {
         let mut v = self.view.lock().unwrap();
         let (id, region) = match id.split_once('@') {
-            Some((id, r)) if relay_hint(r).is_some() => (id, Some(r)),
+            Some((id, r)) if relay_hint(r).is_some() || lan_hint(r).is_some() => (id, Some(r)),
             Some(_) => return Err("Проверьте код связи".into()),
             None => (id.as_str(), None),
         };
@@ -383,6 +406,10 @@ impl App {
     pub fn end(&self, result: ResultOf<String>) {
         let mut v = self.view.lock().unwrap();
         let mut j = v.active.take().unwrap();
+        j.finished = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         j.samples.clear();
         j.status = if result.is_ok() { "done" } else { "error" }.into();
         j.message = result.unwrap_or_else(|e| e.to_string());
@@ -1009,3 +1036,22 @@ fn relay_hint(region: &str) -> Option<iroh::RelayUrl> {
     }
 }
 
+fn lan_hint(s: &str) -> Option<std::net::SocketAddrV4> {
+    let ip = s
+        .strip_prefix("lan-")?
+        .parse::<std::net::SocketAddrV4>()
+        .ok()?;
+    (ip.ip().is_private() && ip.port() > 0).then_some(ip)
+}
+#[test]
+fn local_codes() {
+    assert!(lan_hint("lan-192.168.1.3:51001").is_some());
+    for s in [
+        "lan-127.0.0.1:1000",
+        "lan-1.1.1.1:1111",
+        "lan-10.0.0.1:0",
+        "lan-example.org:1234",
+    ] {
+        assert!(lan_hint(s).is_none())
+    }
+}

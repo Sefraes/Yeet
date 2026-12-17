@@ -24,13 +24,40 @@ import {
   Trash2,
   ArrowUpRight,
   ArrowDownLeft,
-  Users,
+  Search,
+  Palette,
+  FileText,
+  Image as ImageIcon,
+  Music2,
+  Film,
+  Files,
+  ArrowUp,
+  Wifi,
+  UserRoundPlus,
+  ChevronRight,
   FolderOpen,
 } from "lucide-react";
 import "@fontsource-variable/manrope";
 import "./style.css";
+import "./themes.css";
+import { useAppearance, Ribbons, Flight } from "./Appearance";
+const mac = /Mac/.test(navigator.platform);
+function Kind({ file }: { file: string }) {
+  const ext = file.split(".").pop()?.toLowerCase() || "";
+  const Icon = /^(png|jpe?g|gif|webp|heic)$/.test(ext)
+    ? ImageIcon
+    : /^(mp4|mov|mkv|avi)$/.test(ext)
+      ? Film
+      : /^(mp3|wav|flac|ogg)$/.test(ext)
+        ? Music2
+        : /^(zip|rar|7z|tar|gz)$/.test(ext)
+          ? FileArchive
+          : FileText;
+  return <Icon />;
+}
 
 type Job = {
+  finished?: number;
   resumed: number;
   token: number;
   peer: string;
@@ -48,6 +75,7 @@ type Job = {
 };
 type View = {
   code: string;
+  lan: string;
   pictures: Record<string, string>;
   latest: Record<string, number>;
   online: Record<string, boolean>;
@@ -133,7 +161,7 @@ const Pictures = createContext<Record<string, string>>({});
 type Message = { key: number; mine: boolean; time: number; text: string };
 function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
   const [rows, setRows] = useState<Message[]>([]),
-    [text, edit] = useState(""),
+    [text, edit] = useState(sessionStorage["draft-" + id] || ""),
     [busy, setBusy] = useState(false),
     [error, fail] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -161,6 +189,7 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
     fail("");
     try {
       await invoke("chat", { id, text: text.trim() });
+      sessionStorage.removeItem("draft-" + id);
       edit("");
     } catch (e) {
       fail(String(e));
@@ -211,7 +240,9 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
           readOnly={busy}
           placeholder="Сообщение…   Shift + Enter для новой строки"
           value={text}
-          onChange={(e) => edit(e.target.value)}
+          onChange={(e) =>
+            edit((sessionStorage["draft-" + id] = e.target.value))
+          }
           onKeyDown={(e) => {
             if (
               e.key === "Enter" &&
@@ -398,6 +429,7 @@ function App() {
   const [v, set] = useState<View>({
     id: "",
     code: "",
+    lan: "",
     online: {},
     pictures: {},
     latest: {},
@@ -433,8 +465,35 @@ function App() {
     [test, result] = useState(""),
     [, refresh] = useState(0),
     [drag, highlight] = useState(false);
-  const [accent, tint] = useState(localStorage.accent || colors[0]),
-    [nick, rename] = useState(localStorage.nick || "Мой профиль");
+  const { props, picker } = useAppearance();
+  const [query, filter] = useState(""),
+    [scope, scopeTo] = useState("Все"),
+    [find, search] = useState("");
+  useEffect(() => {
+    filter("");
+    scopeTo("Все");
+  }, [page]);
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        show("");
+        return;
+      }
+      if (!(e.metaKey || e.ctrlKey) || modal) return;
+      if (e.code === "KeyK") {
+        e.preventDefault();
+        search("");
+        show("search");
+      }
+      if (e.code === "Comma") {
+        e.preventDefault();
+        show("settings");
+      }
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [modal]);
+  const [nick, rename] = useState(localStorage.nick || "Мой профиль");
   const portrait = (id: string) => (
     <Portrait id={id} refresh={() => refresh((n) => n + 1)} />
   );
@@ -631,7 +690,41 @@ function App() {
       say("Выделите ID и нажмите Ctrl+C");
     }
   };
-  const rows = v.history.filter((j) => page !== "Полученные" || j.incoming);
+  const rows = v.history.filter(
+    (j) =>
+      page === "Панель" ||
+      ((page !== "Полученные" || j.incoming) &&
+        (scope === "Все" ||
+          (scope === "Ошибки"
+            ? j.status === "error"
+            : scope === "Отправлено"
+              ? !j.incoming
+              : j.incoming)) &&
+        [j.file, v.contacts[j.peer]]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase())),
+  );
+  const total = (incoming: boolean) =>
+    unit(
+      v.history.reduce(
+        (sum, j) =>
+          sum + (j.status === "done" && j.incoming === incoming ? j.size : 0),
+        0,
+      ),
+    );
+  const openFolder = () =>
+    invoke("open_downloads").catch((e) => say(String(e)));
+  const found = friends.filter(([_, n]) =>
+    n.toLowerCase().includes(find.trim().toLowerCase()),
+  );
+  function openChat(id: string) {
+    select(id);
+    enter(id);
+    go("Чат");
+    show("");
+  }
+
   const add = (
     <button className="primary" onClick={() => show("add")}>
       <Plus />
@@ -643,7 +736,7 @@ function App() {
       className="drop"
       onClick={() => (friends.length ? pick() : show("add"))}
     >
-      <Mark />
+      <Flight />
       <b>Перетащите файлы или папку</b>
       <span>
         или <em>выберите</em> на компьютере
@@ -652,10 +745,9 @@ function App() {
   );
   return (
     <Pictures.Provider value={v.pictures}>
-      <div className="app" style={{ "--lime": accent } as React.CSSProperties}>
+      <div className={mac ? "app mac" : "app"} {...props}>
+        <Ribbons />
         <header data-tauri-drag-region>
-          <Mark />
-          Yeet
           <div data-tauri-drag-region className="grow" />
           <button onClick={() => win.minimize()}>
             <Minus />
@@ -672,6 +764,16 @@ function App() {
             <Mark />
             Yeet
           </div>
+          <button
+            className="lookup"
+            onClick={() => {
+              search("");
+              show("search");
+            }}
+          >
+            <Search />
+            Поиск <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
+          </button>
           {["Панель", "Отправить", "Полученные", "История"].map((s, i) => {
             const Icon = [House, ArrowUpFromLine, ArrowDownToLine, History][i];
             return (
@@ -736,6 +838,10 @@ function App() {
               <small>Добавьте друга по ID, чтобы отправить файл.</small>
             )}
           </div>
+          <button className="look" onClick={() => show("theme")}>
+            <Palette />
+            Оформление
+          </button>
           <button className="profile" onClick={() => show("settings")}>
             <Avatar name={nick} id="0" />
             <b>{nick}</b>
@@ -757,19 +863,77 @@ function App() {
             <>
               <div className="title">
                 <h1>{page === "Панель" ? "Передачи" : page}</h1>
-                <button onClick={() => show("add")}>
-                  <Copy />
-                  Мой ID
-                </button>
+                <div className="line">
+                  <button
+                    className="folder-btn"
+                    onClick={openFolder}
+                    title="Открыть папку загрузок"
+                  >
+                    <FolderOpen />
+                  </button>
+                  <button onClick={() => show("add")}>
+                    <Copy />
+                    Мой ID
+                  </button>
+                </div>
               </div>
+              {page !== "Панель" && (
+                <>
+                  <div className="line history-tools">
+                    <label className="searchbox">
+                      <Search />
+                      <input
+                        placeholder="Имя файла или друга"
+                        value={query}
+                        onChange={(e) => filter(e.target.value)}
+                      />
+                    </label>
+                    <select
+                      aria-label="Фильтр истории"
+                      value={scope}
+                      onChange={(e) => scopeTo(e.target.value)}
+                    >
+                      {(page === "Полученные"
+                        ? ["Все", "Ошибки"]
+                        : ["Все", "Получено", "Отправлено", "Ошибки"]
+                      ).map((t) => (
+                        <option key={t}>{t}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {page === "История" && (
+                    <small>
+                      За последние {v.history.length} операций · Получено{" "}
+                      {total(true)} · Отправлено {total(false)}
+                    </small>
+                  )}
+                </>
+              )}
               {!!queue.length && (
                 <section className="queue">
                   <b>Очередь · {queue.length}</b>
-                  {queue.map((item) => (
+                  {queue.map((item, index) => (
                     <div className="line" key={item.key}>
                       <b>
                         {basename(item.path)} → {v.contacts[item.id]}
                       </b>
+                      {index > 0 && (
+                        <button
+                          title="Переместить вверх"
+                          onClick={() =>
+                            enqueue((q) => {
+                              const next = [...q];
+                              [next[index], next[index - 1]] = [
+                                next[index - 1],
+                                next[index],
+                              ];
+                              return next;
+                            })
+                          }
+                        >
+                          <ArrowUp />
+                        </button>
+                      )}
                       <button
                         title="Убрать"
                         onClick={() =>
@@ -804,24 +968,39 @@ function App() {
                         {add}
                       </div>
                       <div className="art">
-                        <Mark />
+                        <Flight />
                       </div>
                     </section>
                   ) : (
                     drop
                   )}
-                  <h3>Недавние</h3>
+                  <div className="recent">
+                    <h3>Недавние</h3>
+                    <button onClick={() => go("История")}>
+                      Вся история <ChevronRight />
+                    </button>
+                  </div>
                 </>
               )}
               {rows.slice(0, page === "Панель" ? 3 : 50).map((j) => (
                 <div key={j.token} className="row line">
                   <span className="file">
-                    {j.incoming ? <ArrowDownLeft /> : <ArrowUpRight />}
+                    <Kind file={j.file} />
                   </span>
                   <div>
                     <b title={j.file}>{j.file}</b>
                     <small>
+                      {j.incoming ? "От" : "Кому"} ·{" "}
                       {v.contacts[j.peer] || short(j.peer)} · {unit(j.size)}
+                      {j.finished
+                        ? " · " +
+                          new Date(j.finished * 1000).toLocaleString("ru", {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : ""}
                     </small>
                   </div>
                   <span className={j.status} title={j.message}>
@@ -833,10 +1012,29 @@ function App() {
               {!rows.length && (
                 <div className="empty">
                   <History />
-                  Здесь появятся завершённые передачи
+                  {v.history.length
+                    ? "Нет подходящих передач"
+                    : "Здесь появятся завершённые передачи"}
                 </div>
               )}
-              {page === "Панель" && (v.active || !friends.length) && drop}
+              {page === "Панель" && v.active && drop}
+              {page === "Панель" && (
+                <footer>
+                  <span>
+                    <ShieldCheck />
+                    Шифрование
+                  </span>
+                  <span title="Объём за последние 50 операций">
+                    <ArrowDownLeft />
+                    {total(true)} <ArrowUpRight />
+                    {total(false)}
+                  </span>
+                  <span title="Доступные друзья">
+                    <i />
+                    {friends.filter(([id]) => v.online[id]).length} в сети
+                  </span>
+                </footer>
+              )}
               {page === "Полученные" && (
                 <p>
                   <FolderOpen /> {v.folder}
@@ -853,7 +1051,7 @@ function App() {
             }}
           >
             <section
-              className="dialog"
+              className={"dialog " + modal}
               role="dialog"
               aria-modal="true"
               onKeyDown={(e) => {
@@ -868,7 +1066,52 @@ function App() {
               >
                 <X />
               </button>
-              {modal === "add" ? (
+              {modal === "theme" ? (
+                picker
+              ) : modal === "search" ? (
+                <>
+                  <h2>Быстрый поиск</h2>
+                  <input
+                    ref={(node) => {
+                      if (node && document.activeElement !== node && !find)
+                        node.focus();
+                    }}
+                    placeholder="Друг или файл"
+                    value={find}
+                    onChange={(e) => search(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && found.length)
+                        openChat(found[0][0]);
+                    }}
+                  />
+                  {found.map(([id, n]) => (
+                    <button
+                      className="result"
+                      key={id}
+                      onClick={() => openChat(id)}
+                    >
+                      <Avatar id={id} name={n} />
+                      <b>{n}</b>
+                      <ChevronRight />
+                    </button>
+                  ))}
+                  <button
+                    className="result"
+                    onClick={() => {
+                      go("История");
+                      show("");
+                      setTimeout(() => filter(find), 50);
+                    }}
+                  >
+                    <Files />
+                    Поиск в истории
+                  </button>
+                  <button className="result" onClick={() => show("add")}>
+                    <UserRoundPlus />
+                    Добавить друга
+                  </button>
+                </>
+              ) : modal === "add" ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -883,36 +1126,48 @@ function App() {
                   <p>Ваш ID устройства</p>
                   <div className="line">
                     <code>{v.id || v.error || "Подключение…"}</code>
-                    <button type="button" disabled={!v.id} onClick={copy}>
+                    <button
+                      type="button"
+                      disabled={!v.id}
+                      title="Скопировать ID"
+                      onClick={copy}
+                    >
                       <Copy />
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    className="probe"
-                    disabled={!v.code}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(v.code);
-                        say("Код связи скопирован");
-                      } catch {
-                        say("Скопируйте код вручную");
-                      }
-                    }}
-                  >
-                    {v.code
-                      ? "Скопировать код связи"
-                      : "Подключение к ретранслятору…"}
-                  </button>
-                  {v.code && <code>{v.code}</code>}
+                  <div className="line codes">
+                    {[v.code, v.lan].map((code, i) => (
+                      <button
+                        type="button"
+                        key={i}
+                        disabled={!code}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(code);
+                            say("Код скопирован");
+                          } catch {
+                            say("Выделите код вручную");
+                          }
+                        }}
+                      >
+                        {i ? <Wifi /> : <Copy />}
+                        {i ? "Код Wi-Fi" : "Код связи"}
+                      </button>
+                    ))}
+                  </div>
+                  <details>
+                    <summary>Как подключить другое устройство?</summary>
+                    <p>
+                      Обменяйтесь кодами и вставьте код друга вместо ID. Код
+                      Wi-Fi содержит локальный адрес и работает в одной сети.
+                      Для интернета используйте код связи.
+                    </p>
+                    {v.code && <code>{v.code}</code>}
+                    {v.lan && <code>{v.lan}</code>}
+                  </details>
                   <small>
-                    Если друг недоступен, обменяйтесь кодами связи и вставьте
-                    код друга вместо ID. Существующий контакт обновится.
+                    Сверьте ID и добавьте друг друга на обоих устройствах.
                   </small>
-                  <p>
-                    Сверьте ID по знакомому каналу связи. Другу тоже нужно
-                    добавить ваш ID.
-                  </p>
                   <input
                     required
                     name="name"
@@ -971,18 +1226,10 @@ function App() {
                       );
                     }}
                   />
-                  <p>Цвет акцента</p>
-                  <div className="line">
-                    {colors.map((c) => (
-                      <button
-                        key={c}
-                        style={{ background: c, color: "#111", width: 40 }}
-                        onClick={() => tint((localStorage.accent = c))}
-                      >
-                        {c === accent && <Check />}
-                      </button>
-                    ))}
-                  </div>
+                  <button className="probe" onClick={() => show("theme")}>
+                    <Palette />
+                    Оформление и анимации
+                  </button>{" "}
                   <p>Полученные файлы</p>
                   <code>{v.folder}</code>
                   <div className="line" style={{ margin: "12px 0" }}>
@@ -1064,7 +1311,9 @@ function App() {
                           ))}
                         </div>
                       ) : (
-                        <small>Ctrl+V — вставить скриншот или текст</small>
+                        <small>
+                          {mac ? "⌘V" : "Ctrl+V"} — вставить скриншот или текст
+                        </small>
                       )}
                       <button
                         className="primary submit"

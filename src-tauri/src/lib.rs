@@ -14,6 +14,7 @@ async fn set_folder(state: tauri::State<'_, Arc<App>>, path: Option<String>) -> 
 fn snapshot(state: tauri::State<Arc<App>>) -> View {
     let mut v = state.view.lock().unwrap().clone();
     v.code = state.code();
+    v.lan = state.lan_code();
     v
 }
 
@@ -179,6 +180,25 @@ async fn chat(state: tauri::State<'_, Arc<App>>, id: String, text: String) -> Re
         .await
         .map_err(|e| format!("Доставка не подтверждена. {e}"))
 }
+#[tauri::command]
+fn open_downloads(state: tauri::State<Arc<App>>) -> Result<(), String> {
+    let path = std::path::PathBuf::from(&state.view.lock().unwrap().folder);
+    if !path.is_absolute() {
+        return Err("Проверьте путь в настройках".into());
+    }
+    std::fs::create_dir_all(&path).map_err(|_| "Папка недоступна")?;
+    #[cfg(windows)]
+    let program = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let program = "/usr/bin/open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let program = "xdg-open";
+    std::process::Command::new(program)
+        .arg(path)
+        .spawn()
+        .map_err(|_| "Не удалось открыть папку")?;
+    Ok(())
+}
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -202,6 +222,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             set_folder,
+            open_downloads,
             avatar,
             change_avatar,
             messages,
