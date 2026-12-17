@@ -1,0 +1,12 @@
+{
+  "app": {
+    "windows": [{
+      "title": "Yeet",
+      "decorations": true,
+      "width": 1100, "height": 750,
+      "minWidth": 850, "minHeight": 620,
+      "backgroundColor": "#0c0d10"
+    }]
+  },
+  "bundle": { "macOS": { "minimumSystemVersion": "12.0" } }
+}

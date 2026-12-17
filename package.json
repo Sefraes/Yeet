@@ -1,0 +1,38 @@
+{
+  "name": "yeet",
+  "version": "0.6.0",
+  "description": "Десктопное приложение для передачи файлов между двумя друзьями через интернет без регистрации.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sefraes/Yeet.git"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Sefraes/Yeet/issues"
+  },
+  "homepage": "https://github.com/Sefraes/Yeet#readme",
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  },
+  "private": true
+}

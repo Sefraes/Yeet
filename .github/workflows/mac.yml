@@ -1,0 +1,41 @@
+name: Yeet for Mac
+on:
+  push:
+    branches: [desktop/mac-themes]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm ci
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Build universal app
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app
+      - name: Check architectures and package
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle/macos
+          lipo -verify_arch arm64 x86_64 Yeet.app/Contents/MacOS/yeet
+          codesign --force --deep --sign - Yeet.app
+          codesign --verify --deep --strict Yeet.app
+          ditto -c -k --sequesterRsrc --keepParent Yeet.app "$GITHUB_WORKSPACE/Yeet-Mac.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yeet-Mac
+          path: Yeet-Mac.zip
+          if-no-files-found: error
