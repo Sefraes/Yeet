@@ -17,3 +17,20 @@ src-tauri/gen/
 .vscode/
 .DS_Store
 Thumbs.db
+
+/src-tauri/yeet-cloud.json
+/graphify-out/
+
+# Local release notes, profiles and signing material
+/PROGRESS-*.md
+*.key.pub
+*.p12
+*.seckey
+*.sqlite3*
+*.db-*
+**/identity.key
+**/account.json
+**/friends.json
+**/history.json
+**/downloads.json
+**/.yeet-parts/

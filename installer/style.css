@@ -1,0 +1,126 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  background: #101115;
+  color: #f7f8fb;
+  font:
+    600 14px "Manrope Variable",
+    sans-serif;
+  user-select: none;
+  color-scheme: dark;
+}
+main {
+  padding: 18px 26px 24px;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+header,
+aside,
+button,
+nav,
+section,
+article {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+header {
+  font-weight: 850;
+  font-size: 23px;
+  letter-spacing: -0.7px;
+}
+span,
+section div,
+article,
+aside {
+  color: #afb1bd;
+}
+header span {
+  font-weight: 500;
+}
+header button,
+aside span,
+section div {
+  margin-left: auto;
+}
+button,
+select {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 11px;
+  padding: 9px;
+  justify-content: center;
+}
+button:hover,
+select:hover {
+  background: #2c2d34;
+}
+button:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+nav {
+  background: #1b1c21;
+  padding: 4px;
+  border-radius: 14px;
+}
+nav button {
+  flex: 1;
+  color: #afb1bd;
+}
+button[aria-pressed="true"] {
+  background: #36383f;
+  color: #fff;
+}
+label {
+  position: relative;
+  width: 52%;
+}
+label svg {
+  position: absolute;
+  right: 13px;
+  top: 15px;
+  pointer-events: none;
+}
+select {
+  width: 100%;
+  appearance: none;
+  background: #202126;
+  padding: 13px 15px;
+  border: 1px solid #ffffff17;
+}
+article {
+  min-height: 54px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+article svg {
+  color: #caff33;
+  flex: none;
+}
+article:has(progress) {
+  display: block;
+}
+progress {
+  width: 100%;
+  accent-color: #caff33;
+  display: block;
+  margin-bottom: 6px;
+}
+button.action {
+  background: #caff33;
+  color: #101115;
+  font-size: 15px;
+  font-weight: 850;
+  padding: 14px;
+}
+button.action:hover {
+  background: #dcff78;
+}

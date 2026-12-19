@@ -1,0 +1,4 @@
+project_id = "yeet"
+[functions.bind-device]
+# The handler checks the bearer token against Auth and requires an Ed25519 signature.
+verify_jwt = false

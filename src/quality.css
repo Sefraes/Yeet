@@ -1,0 +1,628 @@
+.app {
+  --quiet: color-mix(in srgb, var(--ink) 70%, var(--panel));
+  --raised: color-mix(in srgb, var(--ink) 7%, var(--panel));
+}
+.app .conversation {
+  width: 100%;
+  max-width: 860px;
+  margin-inline: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.app:has(.conversation)::before,
+.app:has(.conversation) > .ribbons {
+  mask-image: linear-gradient(to right, #0009, #0003 55%, #0007);
+}
+.app:is([data-theme="graphite"], [data-theme="black"]) > .ribbons {
+  display: block;
+  opacity: 0.08;
+}
+.app .conversation > .line:first-child {
+  padding: 0 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.app .conversation h2 {
+  font-size: 18px;
+}
+.conversation .attach-top {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.app .bubbles {
+  padding: 0 6px 6px;
+  scrollbar-gutter: stable both-edges;
+}
+.thread,
+.composer-wrap {
+  max-width: 660px;
+  margin: auto;
+  width: 100%;
+}
+.start-chat,
+.day {
+  text-align: center;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.day {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin: 15px 0;
+}
+.day:after,
+.day:before {
+  content: "";
+  height: 1px;
+  background: var(--border);
+  flex: 1;
+}
+.entry + .entry,
+.thread > .transfer-card {
+  margin-top: 10px;
+}
+.entry.grouped {
+  margin-top: 3px;
+}
+.app .conversation .bubble,
+.app .transfer-card {
+  background: color-mix(in srgb, var(--panel) 75%, var(--layer));
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 6px #00000008;
+}
+.app .conversation .bubble {
+  font-size: 14px;
+  line-height: 1.48;
+  padding: 7px 12px;
+  margin-bottom: 0;
+  border-radius: 15px 15px 15px 5px;
+}
+.app .conversation .mine,
+.app .transfer-card.outgoing {
+  background: color-mix(in srgb, var(--raised) 93%, #809bee);
+  margin-left: auto;
+  border-radius: 15px 15px 5px 15px;
+}
+.app .conversation .bubble small {
+  display: flex;
+  float: right;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0 12px;
+  line-height: 14px;
+  color: var(--quiet);
+  font-size: 11px;
+}
+.app .conversation .bubble {
+  display: flow-root;
+}
+.app .conversation .inline-link {
+  display: inline;
+  padding: 0;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font: inherit;
+  user-select: text;
+}
+.app .composer {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  padding: 6px;
+  gap: 6px;
+  border-radius: 20px;
+  align-items: end;
+  transition: border-color 0.15s;
+}
+.app .composer:focus-within {
+  border-color: color-mix(in srgb, var(--quiet) 43%, var(--border));
+}
+.app .composer button {
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 14px;
+}
+.app .composer button:disabled {
+  background: var(--raised);
+  color: var(--quiet);
+  opacity: 1;
+}
+.app .composer textarea {
+  background: none;
+  outline: none;
+  border: none;
+  padding: 8px 3px;
+  line-height: 20px;
+  min-height: 36px;
+  max-height: 124px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.app .composer textarea::placeholder {
+  color: var(--quiet);
+}
+.app button:focus-visible,
+.app .portrait:focus-within {
+  outline: 2px solid var(--quiet);
+  outline-offset: 1px;
+}
+.app .transfer-card {
+  width: min(100%, 328px);
+  padding: 10px 12px;
+  border-radius: 15px;
+  overflow: hidden;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.file-top,
+.file-status,
+.file-icon {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.file-icon {
+  width: 34px;
+  height: 36px;
+  flex: none;
+  justify-content: center;
+  background: var(--raised);
+  border-radius: 11px;
+  color: var(--ink);
+  margin-right: 4px;
+}
+.file-name {
+  flex: 1;
+  min-width: 0;
+}
+.app .file-name b {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  line-height: 1.36;
+}
+.app .transfer-card small {
+  font-size: 11.5px;
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.app .file-top button {
+  padding: 7px;
+  min-width: 28px;
+  flex: none;
+  justify-content: center;
+  border-radius: 10px;
+}
+.file-top button svg {
+  width: 16px;
+  height: 16px;
+}
+.app .transfer-card .file-status {
+  display: flex;
+  color: var(--quiet);
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.file-status svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.file-status time {
+  margin-left: auto;
+}
+.transfer-card progress {
+  display: block;
+  height: 5px;
+  margin: 9px 0 0;
+}
+.app .transfer-card img {
+  object-fit: contain;
+  min-height: 52px;
+}
+.app .dialog.preferences {
+  width: min(936px, calc(100vw - 38px));
+  height: min(704px, calc(100% - 34px));
+  display: grid;
+  grid-template-columns: clamp(210px, 22vw, 244px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 23px;
+}
+.preferences .close {
+  z-index: 3;
+  right: 18px;
+  top: 17px;
+}
+.settings-nav,
+.settings-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.settings-nav {
+  background: color-mix(in srgb, var(--base) 73%, var(--panel));
+  padding: 24px 12px;
+  border-right: 1px solid var(--border);
+}
+.app .preferences h2 {
+  font-size: 21px;
+  line-height: 30px;
+  margin: 0 0 22px;
+}
+.settings-nav h2 {
+  padding-left: 12px;
+}
+.app .preferences .settings-nav button {
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  justify-content: start;
+  padding: 11px 12px;
+  font-size: 13px;
+  line-height: 18px;
+  margin: 3px 0;
+  border: none;
+  width: 100%;
+  color: var(--quiet);
+}
+.settings-nav svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.app .preferences .settings-nav button:is(:hover, [aria-current]) {
+  background: var(--raised);
+  color: var(--ink);
+}
+.settings-nav [aria-current] svg {
+  color: var(--lime);
+}
+.settings-body {
+  padding: 0 clamp(21px, 3vw, 40px) 32px;
+  scroll-padding-top: 76px;
+  scrollbar-gutter: stable;
+  font-size: 14px;
+}
+.app .preferences .settings-body > h2 {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -6px 6px;
+  padding: 24px 42px 16px 6px;
+  background: var(--panel);
+}
+.app .settings-body > p,
+.app .settings-body h3 {
+  margin: 18px 0 10px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+}
+.settings-body .choice,
+.shortcuts > div,
+.settings-body .sound,
+.update-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+  margin: 0;
+  color: var(--quiet);
+}
+.shortcuts kbd {
+  font:
+    600 12px Manrope,
+    sans-serif;
+  background: var(--raised);
+  padding: 5px 9px;
+  border-radius: 7px;
+}
+.app .settings-body input[type="checkbox"] {
+  appearance: none;
+  order: 2;
+  flex: none;
+  cursor: pointer;
+  width: 36px;
+  height: 21px;
+  border: none;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--ink) 34%, var(--panel));
+  padding: 3px;
+  margin: 0;
+  transition: 0.18s;
+}
+.settings-body input[type="checkbox"]:before {
+  display: block;
+  content: "";
+  background: white;
+  border-radius: 50%;
+  width: 15px;
+  height: 15px;
+  transition: transform 0.18s;
+}
+.app .settings-body input[type="checkbox"]:checked {
+  background: var(--lime);
+}
+.settings-body input[type="checkbox"]:checked:before {
+  transform: translateX(15px);
+  background: var(--button-text);
+}
+.app .settings-body input:not([type="range"], [type="checkbox"], [type="file"]),
+.app .settings-body select {
+  padding: 9px 12px;
+  font-size: 14px;
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--base);
+  border: 1px solid var(--border);
+}
+.app .settings-body button:not(.theme-grid button, .accentline button) {
+  font-size: 13px;
+  padding: 9px 12px;
+  min-height: 34px;
+}
+.settings-body .sound select {
+  width: 136px;
+  flex: none;
+  font-size: 12px;
+  margin: 0;
+}
+.settings-body .sound {
+  gap: 7px;
+}
+.settings-body .theme-grid span {
+  height: 64px;
+}
+.more {
+  margin-block: 18px;
+  border-top: 1px solid var(--border);
+}
+.more .line {
+  margin: 10px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(103px, 1fr));
+  gap: 10px;
+}
+.hex {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.app .preferences .swatches .hex input {
+  background: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.app .preferences .swatches .hex input[type="color"] {
+  width: 25px;
+  height: 25px;
+  flex: none;
+  cursor: pointer;
+}
+.hex input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.hex input::-webkit-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+.sample {
+  background: var(--base);
+  position: relative;
+  isolation: isolate;
+  padding: 15px;
+  margin: 15px 0 6px;
+  border-radius: 13px;
+  overflow: hidden;
+}
+.sample:before,
+.sample:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(120deg, var(--wave), var(--edge));
+  opacity: var(--effects, 0.38);
+}
+.sample:after {
+  background: var(--wall) center/cover;
+  filter: blur(var(--blur));
+  opacity: 0.5;
+}
+.sample span {
+  display: inline-block;
+  padding: 10px 15px;
+  border-radius: 10px;
+  background: var(--layer);
+  color: var(--ink);
+  font-weight: bold;
+}
+.app .preferences input[type="range"] {
+  appearance: none;
+  cursor: pointer;
+  margin: 8px 0;
+  flex: none;
+  height: 6px;
+  border: none;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 19%, var(--panel));
+}
+.preferences input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--lime);
+  border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.more output {
+  width: 46px;
+  color: var(--quiet);
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.app .shade:has(.theme-picker) {
+  backdrop-filter: blur(3px);
+  background: color-mix(in srgb, var(--base) 30%, transparent);
+}
+@media (max-width: 930px) {
+  .app .preferences .settings-nav button {
+    padding-inline: 8px;
+    gap: 7px;
+  }
+  .app .settings-body .sound button {
+    padding: 6px;
+  }
+  .app .preferences input[type="range"] {
+    width: 38%;
+  }
+  .settings-body .line:not(.accentline) {
+    flex-wrap: wrap;
+  }
+}
+
+.app .transfer-card :is(img, .image-space) {
+  height: 112px;
+  margin: 6px auto;
+  object-fit: contain;
+}
+.app .transfer-card img {
+  width: 100%;
+}
+.app .about-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-block: 6px 16px;
+}
+.about-brand svg {
+  color: var(--lime);
+}
+.app .about-brand strong {
+  font-size: 21px;
+}
+.app .about-brand small {
+  margin: 0;
+}
+.update-status {
+  margin-bottom: 14px;
+}
+.app .setting-row {
+  width: 100%;
+  margin: 7px 0;
+}
+.setting-row > svg:last-child {
+  margin-left: auto;
+}
+.app .preferences .settings-nav [aria-current]:focus-visible {
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.app .settings-body .sound {
+  padding-block: 8px;
+}
+.app .settings-body .sound select {
+  font-size: 12px;
+}
+.app .settings-body input:focus-visible {
+  outline: 2px solid var(--quiet);
+}
+.app .settings-body .hex input:focus-visible {
+  outline: none;
+}
+.hex:focus-within {
+  border-color: var(--quiet);
+}
+.app .conversation .composer:focus-within {
+  border-color: color-mix(in srgb, var(--quiet) 26%, var(--border));
+}
+.app .conversation .composer button:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+.app .thread > .transfer-card {
+  margin-top: 8px;
+}
+
+.app .conversation .inline-link {
+  text-align: left;
+}
+.app .ribbons {
+  filter: blur(var(--blur, 0px));
+}
+.app.mini-window progress {
+  height: 6px;
+  display: block;
+  margin-top: 6px;
+}
+.app.mini-window .grow {
+  min-width: 0;
+}
+.app .transfer-card .file-name b {
+  letter-spacing: normal;
+}
+.app .settings-body .sound small {
+  margin: 0;
+}
+@media (max-width: 930px) {
+  .swatches {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .hex {
+    gap: 4px;
+    padding: 4px;
+  }
+  .app .preferences .swatches .hex input[type="color"] {
+    width: 20px;
+  }
+  .app .preferences .swatches .hex input {
+    font-size: 11.5px;
+  }
+}
+
+.network-status > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 7px 0;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.network-status b {
+  color: var(--ink);
+  text-align: right;
+  font-weight: 600;
+}
+.network-status button {
+  margin: 12px 0 6px;
+}

@@ -8,7 +8,8 @@ import {
   Sunset,
   Wind,
 } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState, type CSSProperties } from "react";
 
 const themes = [
   {
@@ -68,6 +69,48 @@ const themes = [
 ];
 const accents = ["#caff33", "#6edcff", "#b799ff", "#ff9970", "#ff82bd"];
 const deep = ["#427300", "#006896", "#6642bc", "#ab420d", "#ac2068"];
+function ColorField({
+  label,
+  value,
+  save,
+}: {
+  label: string;
+  value: string;
+  save: (hex: string) => void;
+}) {
+  const [draft, set] = useState(value);
+  useEffect(() => set(value), [value]);
+  function commit() {
+    const hex = draft.trim().replace(/^#?/, "#");
+    if (/^#[a-f0-9]{6}$/i.test(hex)) {
+      set(hex);
+      save(hex);
+    } else set(value);
+  }
+  return (
+    <div>
+      <small>{label}</small>
+      <div className="hex">
+        <input
+          type="color"
+          aria-label={label}
+          value={value}
+          onChange={(e) => save(e.target.value)}
+        />
+        <input
+          aria-label={label + " HEX"}
+          value={draft}
+          maxLength={7}
+          onChange={(e) => set(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
 export function useAppearance() {
   const [key, set] = useState(localStorage.yeetTheme || "graphite");
   const [motion, toggle] = useState(localStorage.motion !== "off");
@@ -81,19 +124,114 @@ export function useAppearance() {
     key === "white"
       ? deep[accents.indexOf(custom)] || theme.one
       : custom || theme.one;
+  type ThemeOptions = {
+    accent?: string;
+    base?: string;
+    panel?: string;
+    gradient?: string;
+    edge?: string;
+    opacity?: number;
+    blur?: number;
+    effects?: number;
+  };
+  const [style, change] = useState<Record<string, ThemeOptions>>(() =>
+    JSON.parse(localStorage.yeetSurface || "{}"),
+  );
+  const [photo, background] = useState("");
+  useEffect(() => {
+    function sync(e: StorageEvent) {
+      if (e.key === "motion") toggle(localStorage.motion !== "off");
+      if (e.key === "yeetSurface")
+        change(JSON.parse(localStorage.yeetSurface || "{}"));
+      if (
+        e.key === "yeetTheme" ||
+        e.key === "accent" ||
+        e.key?.startsWith("accent-")
+      ) {
+        const theme = localStorage.yeetTheme || "graphite";
+        set(theme);
+        tint(
+          localStorage["accent-" + theme] ||
+            (theme === "graphite" && localStorage.accent) ||
+            "",
+        );
+      }
+    }
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  const current = style[key] || {};
+  function update(options: ThemeOptions, reset = false) {
+    const next = { ...style, [key]: reset ? {} : { ...current, ...options } };
+    change(next);
+    localStorage.yeetSurface = JSON.stringify(next);
+  }
+  useEffect(() => {
+    invoke<string>("local_media", { key: "background" })
+      .then((s) => {
+        if (typeof s === "string" && s.startsWith("data:image/")) background(s);
+      })
+      .catch(() => {});
+  }, []);
+  const light = key === "white";
+  function safe(color: string, bright: boolean) {
+    const values = color
+      .slice(1)
+      .match(/../g)
+      ?.map((v) => parseInt(v, 16) / 255) ?? [0, 0, 0];
+    function luminance() {
+      return values.reduce(
+        (n, x, i) =>
+          n +
+          [0.2126, 0.7152, 0.0722][i] *
+            (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4),
+        0,
+      );
+    }
+    for (
+      let i = 0;
+      i < 20 && (bright ? luminance() < 0.46 : luminance() > 0.08);
+      i++
+    )
+      for (let j = 0; j < 3; j++)
+        values[j] = bright
+          ? values[j] + (1 - values[j]) * 0.12
+          : values[j] * 0.88;
+    return (
+      "#" +
+      values
+        .map((x) =>
+          Math.round(x * 255)
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
+    );
+  }
+  const base = current.base ? safe(current.base, light) : theme.base;
   const props = {
     "data-theme": theme.key,
     "data-motion": motion ? "on" : "off",
     style: {
-      "--lime": lime,
-      "--base": theme.base,
-      "--wave": theme.two,
-      "--edge": theme.three,
+      "--lime": current.accent ? safe(current.accent, !light) : lime,
+      "--base": base,
+      "--panel": current.panel ? safe(current.panel, light) : undefined,
+      "--layer":
+        current.opacity != null
+          ? "color-mix(in srgb,var(--panel) " +
+            current.opacity +
+            "%,transparent)"
+          : undefined,
+      "--wave": current.gradient || theme.two,
+      "--wall": photo ? 'url("' + photo + '")' : undefined,
+      "--blur": (current.blur ?? 0) + "px",
+      "--effects":
+        current.effects != null ? String(current.effects / 100) : undefined,
+      "--edge": current.edge || theme.three,
     } as CSSProperties,
   };
   const picker = (
     <div className="theme-picker">
-      <h2>Оформление</h2>
       <div className="theme-grid">
         {themes.map((t) => (
           <button
@@ -149,8 +287,9 @@ export function useAppearance() {
         Акцент{" "}
         <button
           className="auto"
-          aria-pressed={!custom}
+          aria-pressed={!custom && !current.accent}
           onClick={() => {
+            update({ accent: undefined });
             tint("");
             localStorage["accent-" + key] = "";
             if (key === "graphite") localStorage.removeItem("accent");
@@ -165,12 +304,143 @@ export function useAppearance() {
               ["Лайм", "Голубой", "Сиреневый", "Персиковый", "Розовый"][i]
             }
             style={{ background: c }}
-            onClick={() => tint((localStorage["accent-" + key] = c))}
+            onClick={() => {
+              update({ accent: undefined });
+              tint((localStorage["accent-" + key] = c));
+            }}
           >
-            {custom === c && <Check />}
+            {!current.accent && custom === c && <Check />}
           </button>
         ))}
       </div>
+      <section className="more">
+        <h3>Фон и цвета</h3>
+        <div className="swatches">
+          {(["accent", "base", "panel", "gradient", "edge"] as const).map(
+            (field, i) => (
+              <ColorField
+                key={field}
+                label={
+                  ["Акцент", "Фон", "Карточки", "Градиент 1", "Градиент 2"][i]
+                }
+                value={
+                  current[field] ||
+                  [
+                    lime,
+                    theme.base,
+                    light
+                      ? "#ffffff"
+                      : "#" +
+                        base
+                          .slice(1)
+                          .match(/../g)!
+                          .map((x) =>
+                            Math.round(parseInt(x, 16) * 0.94 + 255 * 0.06)
+                              .toString(16)
+                              .padStart(2, "0"),
+                          )
+                          .join(""),
+                    theme.two,
+                    theme.three,
+                  ][i]
+                }
+                save={(value) => update({ [field]: value })}
+              />
+            ),
+          )}
+        </div>
+        <div className="sample">
+          <span>Предпросмотр</span>
+        </div>
+        <small>Цвета автоматически корректируются для читаемости текста.</small>
+        {(["opacity", "blur", "effects"] as const).map((field, i) => {
+          const v =
+            current[field] ??
+            [
+              light ? 73 : 64,
+              0,
+              light ? 12 : ["graphite", "black"].includes(key) ? 8 : 38,
+            ][i];
+          return (
+            <label key={field} className="line">
+              <span className="grow">
+                {
+                  [
+                    "Прозрачность карточек",
+                    "Размытие фона",
+                    "Интенсивность эффектов",
+                  ][i]
+                }
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={[50, 22, 100][i]}
+                value={i ? v : 100 - v}
+                onChange={(e) =>
+                  update({
+                    [field]: i ? +e.target.value : 100 - Number(e.target.value),
+                  })
+                }
+              />
+              <output>
+                {i ? v : 100 - v}
+                {i === 1 ? " px" : "%"}
+              </output>
+            </label>
+          );
+        })}
+        <div className="line">
+          <label className="portrait">
+            Выбрать фон
+            <input
+              hidden
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                if (f.size > 16 * 1024 * 1024)
+                  return alert("Выберите изображение до 16 МБ");
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const value = String(reader.result);
+                  invoke("local_media", { key: "background", value })
+                    .then(() => background(value))
+                    .catch(alert);
+                };
+                reader.readAsDataURL(f);
+              }}
+            />
+          </label>
+          {photo && (
+            <button
+              onClick={() =>
+                invoke("local_media", { key: "background", value: "" })
+                  .then(() => background(""))
+                  .catch(alert)
+              }
+            >
+              Убрать фон
+            </button>
+          )}
+          <button
+            style={{ marginLeft: "auto" }}
+            onClick={() => {
+              update({}, true);
+              background("");
+              invoke("local_media", { key: "background", value: "" });
+              tint("");
+              localStorage.removeItem("accent-" + key);
+              if (key === "graphite") localStorage.removeItem("accent");
+              localStorage.motion = "on";
+              toggle(true);
+            }}
+          >
+            Сбросить
+          </button>
+        </div>
+      </section>
       <button
         className="motion"
         role="switch"

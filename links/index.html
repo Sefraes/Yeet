@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>YEET · Общий диск</title>
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta property="og:url" content="https://sefraes.github.io/Yeet/" />
+    <meta property="og:site_name" content="YEET" />
+    <meta property="og:image:alt" content="YEET · Общий диск" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="YEET · Общий диск" />
+    <meta
+      property="og:description"
+      content="Откройте публикацию в YEET. Доступ проверяется в приложении."
+    />
+    <meta
+      property="og:image"
+      content="https://sefraes.github.io/Yeet/card.png"
+    />
+    <meta name="theme-color" content="#111217" />
+    <link rel="icon" href="yeet.svg" />
+    <style>
+      @font-face {
+        font-family: Manrope;
+        src: url(manrope.woff2);
+      }
+      @font-face {
+        font-family: Manrope;
+        src: url(cyrillic.woff2);
+        unicode-range: U+0400-052F;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(ellipse at 85% 95%, #222c24, transparent 58%), #101115;
+        color: #fafafa;
+        font:
+          16px/1.6 Manrope,
+          system-ui;
+      }
+      main {
+        width: min(92%, 480px);
+        padding: clamp(22px, 6vw, 42px);
+        border: 1px solid #ffffff17;
+        background: #191a20;
+        border-radius: 26px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        font-size: 26px;
+        font-weight: 800;
+        gap: 9px;
+      }
+      img {
+        border-radius: 11px;
+      }
+      h1 {
+        font-size: clamp(24px, 6vw, 32px);
+        line-height: 1.2;
+        letter-spacing: -0.04em;
+      }
+      p,
+      small {
+        color: #bdc0cf;
+      }
+      small {
+        display: block;
+        margin-top: 22px;
+      }
+      .action,
+      button {
+        display: block;
+        background: #2c2d35;
+        color: white;
+        text-decoration: none;
+        text-align: center;
+        width: 100%;
+        margin-top: 10px;
+        padding: 12px;
+        border: 0;
+        border-radius: 13px;
+        font: inherit;
+        font-weight: 750;
+        cursor: pointer;
+      }
+      .action {
+        background: #caff33;
+        color: #101115;
+      }
+      a {
+        color: #caff33;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><img src="yeet.svg" alt="" width="44" />Yeet</header>
+      <h1>Публикация на общем диске</h1>
+      <p id="info">
+        Войдите в YEET, чтобы проверить доступ и выбрать, скачивать ли файл.
+      </p>
+      <a id="launch" hidden class="action">Открыть в YEET</a
+      ><button hidden id="copy">Скопировать ссылку</button>
+      <small
+        >Если приложение не открылось, вставьте ссылку в поиск на общем диске
+        YEET и нажмите Enter.</small
+      >
+      <a
+        id="download"
+        href="https://github.com/Sefraes/Yeet/releases/latest/download/YEET-Installer.exe"
+        >Скачать YEET Installer · Windows x64</a
+      >
+    </main>
+    <script type="module">
+      import { appBase, publicationId, webBase } from "./publication.js";
+      const launch = document.querySelector("#launch"),
+        copy = document.querySelector("#copy");
+      function render() {
+        const id = publicationId(
+          appBase + location.hash.slice("#publication/".length),
+        );
+        const valid = id && location.hash === "#publication/" + id;
+        launch.hidden = copy.hidden = !valid;
+        if (valid) launch.href = appBase + id;
+        else launch.removeAttribute("href");
+        document.querySelector("#info").textContent = valid
+          ? "Войдите в YEET, чтобы проверить доступ и выбрать, скачивать ли файл."
+          : "Ссылка неполная. Попросите отправителя скопировать её заново.";
+        copy.textContent = "Скопировать ссылку";
+      }
+      render();
+      window.addEventListener("hashchange", render);
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(webBase + location.hash.slice("#publication/".length));
+          copy.textContent = "Скопировано";
+        } catch {
+          copy.textContent = "Скопируйте адрес из строки браузера";
+        }
+      };
+    </script>
+  </body>
+</html>

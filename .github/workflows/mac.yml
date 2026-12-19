@@ -26,7 +26,10 @@ jobs:
         with:
           workspaces: src-tauri
       - name: Build Apple Silicon app
-        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
+        env:
+          YEET_SUPABASE_REF: zefhcqinjmcpshyqpxjb
+          YEET_SUPABASE_KEY: ${{ vars.YEET_SUPABASE_KEY }}
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Check architecture and package
         run: |
           cd src-tauri/target/aarch64-apple-darwin/release/bundle/macos

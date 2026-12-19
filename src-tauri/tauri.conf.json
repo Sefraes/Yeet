@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Yeet",
-  "version": "0.7.0",
+  "version": "0.9.4",
   "identifier": "io.github.sefraes.yeet",
   "build": {
     "frontendDist": "../dist",
@@ -22,12 +22,15 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob: http://yeetmedia.localhost yeetmedia:; object-src 'none'; frame-src 'none'"
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis",
+      "app"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -37,8 +40,27 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
+    },
+    "windows": { "allowDowngrades": false },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdFMjAzMUQxQzUwQjc1NDgKUldSSWRRdkYwVEVnZmljMjBlbldZa1VVU21oWTFFSkoxYmUvYTM3S2gzcnd0VE9vc0lIcFBha2YK",
+      "endpoints": [
+        "https://github.com/Sefraes/Yeet/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "yeet"
+        ]
+      }
     }
   }
 }
-
-

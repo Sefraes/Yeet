@@ -1,18 +1,64 @@
+import { publicationId, shareLink } from "../links/publication.js";
+import {
+  FileCard,
+  transferState,
+  Leaders,
+  Sounds,
+  Mini,
+  UpdateInfo,
+  installedVersion,
+  useEvents,
+  readURL,
+} from "./Extras";
+import {
+  SlidersHorizontal,
+  Info,
+  Monitor,
+  LockKeyhole,
+  CheckCheck,
+  Link2,
+  Send,
+  Paperclip,
+  Volume2,
+  Trophy,
+  Mailbox,
+  UserRound,
+  Shield,
+  MessageCircle,
+  Ban,
+  FileUp,
+  Download,
+} from "lucide-react";
+
+import { Accounts, guest, devices, type Account } from "./Accounts";
+import { listen } from "@tauri-apps/api/event";
+import { Kind, unit } from "./FileInfo";
+import {FriendsFeed,useFeed} from "./FriendsFeed";
+import { Contents } from "./Contents";
+import { Disk, Publish, type LibraryItem } from "./Library";
 import { createRoot } from "react-dom/client";
-import { useEffect, useState, createContext, useContext, useRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  createContext,
+  useContext,
+  useRef,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   House,
-  ArrowUpFromLine,
+  HardDrive,
+  Gamepad2,
+  ArrowRightLeft,
   ArrowDownToLine,
   History,
   Settings,
   Plus,
   Copy,
-  FileArchive,
   ChevronDown,
   Pause,
   Play,
@@ -26,10 +72,6 @@ import {
   ArrowDownLeft,
   Search,
   Palette,
-  FileText,
-  Image as ImageIcon,
-  Music2,
-  Film,
   Files,
   ArrowUp,
   Wifi,
@@ -40,23 +82,35 @@ import {
 import "@fontsource-variable/manrope";
 import "./style.css";
 import "./themes.css";
+import "./extras.css";
+import "./quality.css";
 import { useAppearance, Ribbons, Flight } from "./Appearance";
-const mac = /Mac/.test(navigator.platform);
-function Kind({ file }: { file: string }) {
-  const ext = file.split(".").pop()?.toLowerCase() || "";
-  const Icon = /^(png|jpe?g|gif|webp|heic)$/.test(ext)
-    ? ImageIcon
-    : /^(mp4|mov|mkv|avi)$/.test(ext)
-      ? Film
-      : /^(mp3|wav|flac|ogg)$/.test(ext)
-        ? Music2
-        : /^(zip|rar|7z|tar|gz)$/.test(ext)
-          ? FileArchive
-          : FileText;
-  return <Icon />;
+const windows = /Win/.test(navigator.platform);
+if (windows) {
+  window.addEventListener(
+    "contextmenu",
+    (event) => event.preventDefault(),
+    true,
+  );
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        ["F5", "F12"].includes(event.key) ||
+        (event.ctrlKey &&
+          ["KeyR", "KeyS", "KeyP", "KeyU", "KeyL", "KeyO"].includes(
+            event.code,
+          )) ||
+        (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key))
+      ) {
+        event.preventDefault();
+      }
+    },
+    true,
+  );
 }
-
-type Job = {
+const mac = /Mac/.test(navigator.platform);
+export type Job = {
   finished?: number;
   resumed: number;
   token: number;
@@ -73,7 +127,23 @@ type Job = {
   samples: number[];
   message: string;
 };
-type View = {
+export type View = {
+  restrictions?: Record<string, string[]>;
+  drive?: {
+    unavailable?: boolean;
+    denied?: string[];
+    participate: boolean;
+    stats: { day: string; sent: number; received: number; username: string }[];
+  };
+  received_message?: number;
+  upload_rate?: number;
+  updating_blocked?: boolean;
+  account?: Account;
+  session_ready?: boolean;
+  relay?: string;
+  relay_only?: boolean;
+  last_probe?: string;
+  pending?: Pending[];
   code: string;
   lan: string;
   pictures: Record<string, string>;
@@ -83,32 +153,12 @@ type View = {
   error: string;
   folder: string;
   contacts: Record<string, string>;
-  active: Job | null;
+  active: Job[];
   history: Job[];
 };
 const colors = ["#caff33", "#6edcff", "#b799ff", "#ff9970", "#ff82bd"];
-const unit = (n: number) => {
-  let i = 0;
-  while (n >= 1024 && i < 4) {
-    i++;
-    n /= 1024;
-  }
-  return (
-    Number(n.toFixed(1)).toLocaleString("ru") +
-    " " +
-    ["Б", "КБ", "МБ", "ГБ", "ТБ"][i]
-  );
-};
 const rate = (n: number) => (n ? unit(n) + "/с" : "—");
-const short = (s: string) => s.slice(0, 7) + "…" + s.slice(-5);
-const labels: Record<string, string> = {
-  packing: "Упаковка папки…",
-  ask: "Входящий файл",
-  wait: "Ждём подтверждения",
-  connect: "Подключение",
-  paused: "На паузе",
-  transfer: "Передача",
-};
+const short = (_: string) => "Бывший контакт";
 function Mark() {
   return (
     <svg viewBox="0 0 64 40" width="54" fill="currentColor">
@@ -117,7 +167,7 @@ function Mark() {
   );
 }
 const basename = (p: string) => p.split(/[\\/]/).pop();
-type Pending = { id: string; path: string; key: string };
+type Pending = { error?: string; id: string; path: string; key: string };
 function Portrait({ id, refresh }: { id: string; refresh: () => void }) {
   return (
     <label className="portrait">
@@ -125,10 +175,25 @@ function Portrait({ id, refresh }: { id: string; refresh: () => void }) {
       <input
         hidden
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/gif"
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (!f) return;
+          if (f.size > 5242880) return window.alert("Выберите аватар до 5 МБ");
+          if (
+            id === "0" &&
+            (await invoke<View>("snapshot")).account?.username
+          ) {
+            try {
+              await invoke("change_avatar", {
+                data: (await readURL(f)).split(",")[1],
+              });
+              refresh();
+            } catch (x) {
+              window.alert(String(x));
+            }
+            return;
+          }
           const image = await createImageBitmap(f);
           const canvas = document.createElement("canvas");
           canvas.width = canvas.height = 120;
@@ -159,20 +224,75 @@ function Portrait({ id, refresh }: { id: string; refresh: () => void }) {
 }
 const Pictures = createContext<Record<string, string>>({});
 type Message = { key: number; mine: boolean; time: number; text: string };
+const stamp = (time: number) =>
+  new Date(time * 1000).toLocaleTimeString("ru", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const dateLabel = (time: number) =>
+  new Date(time * 1000).toLocaleDateString("ru", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
   const [rows, setRows] = useState<Message[]>([]),
     [text, edit] = useState(sessionStorage["draft-" + id] || ""),
     [busy, setBusy] = useState(false),
     [error, fail] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  const version = v.latest[id];
+  const bottom = useRef(true);
+  const previousTop = useRef(0);
+  const content = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [menu, context] = useState<{
+    x: number;
+    y: number;
+    text: string;
+    url?: string;
+  }>();
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => context(undefined);
+    window.addEventListener("click", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [menu]);
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      fail("");
+    } catch {
+      fail("Не удалось скопировать текст");
+    }
+  }
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = Math.min(128, el.scrollHeight) + "px";
+    }
+  }, [text]);
+  const group = devices(v.account || guest, id);
+  const version = group.map((d) => v.latest[d] || 0).join("/");
+  const online = group.some((d) => v.online[d]);
+  const avatar =
+    group.find((d) => v.online[d] && v.pictures[d]) ||
+    group.find((d) => v.pictures[d]) ||
+    id;
   useEffect(() => {
     let live = true;
     invoke<Message[]>("messages", { id })
       .then((m) => {
         if (live) {
           setRows(m);
-          localStorage["seen-" + id] = String(version);
+          for (const d of group)
+            localStorage["seen-" + d] = String(v.latest[d]);
         }
       })
       .catch(() => fail("Не удалось открыть историю"));
@@ -180,9 +300,36 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
       live = false;
     };
   }, [id, version]);
-  useEffect(() => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [rows]);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const resize = new ResizeObserver(() => {
+      if (bottom.current) {
+        el.scrollTop = el.scrollHeight;
+        previousTop.current = el.scrollTop;
+      }
+    });
+    resize.observe(content.current!);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, []);
+  const timeline = [
+    ...rows,
+    ...v.history.filter((j) => group.includes(j.peer)),
+  ];
+  const when = (item: Message | Job) =>
+    "time" in item ? item.time : item.finished || 0;
+  timeline.sort((a, b) => when(a) - when(b));
+  function connected(a?: Message | Job, b?: Message | Job) {
+    return (
+      a &&
+      b &&
+      "mine" in a &&
+      "mine" in b &&
+      a.mine === b.mine &&
+      b.time - a.time < 180 &&
+      dateLabel(a.time) === dateLabel(b.time)
+    );
+  }
   async function submit() {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -198,69 +345,169 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
     }
   }
   return (
-    <section className="conversation">
+    <section className="conversation" data-room={id}>
       <div className="line">
-        <Avatar name={v.contacts[id]} id={id} />
+        <Avatar name={v.contacts[id]} id={avatar} />
         <div>
           <h2>{v.contacts[id]}</h2>
-          <small>{v.online[id] ? "В сети" : "Связь не подтверждена"}</small>
+          <small>{online ? "В сети" : "Не в сети"}</small>
         </div>
-        <button onClick={attach}>
+        <button className="attach-top" onClick={attach}>
           <FolderOpen />
           Отправить файл
         </button>
       </div>
-      <div className="bubbles" ref={box}>
-        {!rows.length && (
-          <p>
-            Начните разговор с {v.contacts[id]}. Для доставки оба должны быть в
-            сети.
-          </p>
-        )}
-        {rows.map((m) => (
-          <div key={m.key} className={m.mine ? "bubble mine" : "bubble"}>
-            {m.text}
-            <small>
-              {new Date(m.time * 1000).toLocaleString("ru", {
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-              {m.mine ? " · Доставлено" : ""}
-            </small>
-          </div>
-        ))}
+      <div
+        className="bubbles"
+        ref={box}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 36)
+            bottom.current = true;
+          else if (el.scrollTop < previousTop.current) bottom.current = false;
+          previousTop.current = el.scrollTop;
+        }}
+      >
+        <div className="thread" ref={content}>
+          {!timeline.length &&
+            !v.active.some((j) => group.includes(j.peer)) && (
+              <p className="start-chat">
+                Напишите первое сообщение или перетащите файл в чат.
+              </p>
+            )}
+          {timeline.map((item, i) => {
+            const time = when(item),
+              prev = timeline[i - 1];
+            const split =
+              time && (!prev || dateLabel(when(prev)) !== dateLabel(time));
+            const grouped = connected(prev, item),
+              last = !connected(item, timeline[i + 1]);
+            return (
+              <div
+                key={
+                  "token" in item ? "job-" + item.token : "message-" + item.key
+                }
+                className={"entry" + (grouped ? " grouped" : "")}
+              >
+                {split ? (
+                  <div className="day">
+                    <span>{dateLabel(time)}</span>
+                  </div>
+                ) : null}
+                {"token" in item ? (
+                  <FileCard j={item} />
+                ) : (
+                  <div
+                    className={"bubble" + (item.mine ? " mine" : "")}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      const url = (
+                        e.target as HTMLElement
+                      ).closest<HTMLElement>("[data-url]")?.dataset.url;
+                      context({
+                        text: item.text,
+                        url,
+                        x: Math.min(e.clientX, innerWidth - 236),
+                        y: Math.min(e.clientY, innerHeight - 107),
+                      });
+                    }}
+                  >
+                    {item.text
+                      .split(/((?:https?:\/\/|yeet:\/\/)[^\s]+)/gi)
+                      .map((part, k) =>
+                        k % 2 ? (
+                          <button
+                            key={k}
+                            className="inline-link"
+                            data-url={part}
+                            title="Скопировать ссылку"
+                            onClick={() => copy(part)}
+                          >
+                            {part}
+                          </button>
+                        ) : (
+                          part
+                        ),
+                      )}
+                    {last && (
+                      <small title={item.mine ? "Доставлено" : undefined}>
+                        {stamp(time)}
+                        {item.mine && (
+                          <CheckCheck size={14} aria-label="Доставлено" />
+                        )}
+                      </small>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {v.active
+            .filter((j) => group.includes(j.peer))
+            .map((j) => (
+              <FileCard key={j.token} j={j} />
+            ))}
+          {(v.pending || [])
+            .filter((p) => group.includes(p.id))
+            .map((p) => (
+              <small key={p.key}>
+                {p.path.split(/[\\/]/).pop()} · {p.error || "В очереди"}
+              </small>
+            ))}
+        </div>
       </div>
-      {error && <small className="error">{error}</small>}
-      <div className="line">
-        <textarea
-          autoFocus
-          maxLength={2000}
-          readOnly={busy}
-          placeholder="Сообщение…   Shift + Enter для новой строки"
-          value={text}
-          onChange={(e) =>
-            edit((sessionStorage["draft-" + id] = e.target.value))
-          }
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              submit();
+      {menu && (
+        <div className="friend-menu" style={{ left: menu.x, top: menu.y }}>
+          <button onClick={() => copy(menu.text)}>
+            <Copy />
+            Копировать текст
+          </button>
+          {menu.url && (
+            <button onClick={() => copy(menu.url!)}>
+              <Link2 />
+              Копировать ссылку
+            </button>
+          )}
+        </div>
+      )}
+      <div className="composer-wrap">
+        {error && <small className="error">{error}</small>}
+        <div className="line composer">
+          <button title="Прикрепить файл" onClick={attach}>
+            <Paperclip />
+          </button>
+          <textarea
+            autoFocus
+            ref={input}
+            rows={1}
+            maxLength={2000}
+            readOnly={busy}
+            placeholder="Написать сообщение…"
+            title="Enter — отправить, Shift + Enter — новая строка"
+            value={text}
+            onChange={(e) =>
+              edit((sessionStorage["draft-" + id] = e.target.value))
             }
-          }}
-        />
-        <button
-          className="primary"
-          disabled={busy || !text.trim()}
-          onClick={submit}
-        >
-          {busy ? "Отправка…" : "Отправить"}
-        </button>
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+          />
+          <button
+            className="primary"
+            aria-label="Отправить"
+            disabled={busy || !text.trim()}
+            onClick={submit}
+          >
+            <Send />
+          </button>
+        </div>
       </div>
     </section>
   );
@@ -274,7 +521,19 @@ function Avatar({ name, id }: { name: string; id: string }) {
     if (hash)
       invoke<string>("avatar", { id })
         .then((data) => {
-          if (live && data) setPic("data:image/jpeg;base64," + data);
+          if (live && data)
+            setPic(
+              "data:image/" +
+                (data.startsWith("R0lG")
+                  ? "gif"
+                  : data.startsWith("iVB")
+                    ? "png"
+                    : data.startsWith("UklG")
+                      ? "webp"
+                      : "jpeg") +
+                ";base64," +
+                data,
+            );
         })
         .catch(() => {});
     return () => {
@@ -332,13 +591,7 @@ function Active({ j, name }: { j: Job; name: string }) {
           </div>
         </div>
         <div className="stats">
-          <small>
-            {j.status === "transfer"
-              ? j.incoming
-                ? "Получение"
-                : "Отправка"
-              : labels[j.status]}
-          </small>
+          <small>{transferState(j)}</small>
           {j.status === "ask" ? (
             <>
               <p>
@@ -357,9 +610,9 @@ function Active({ j, name }: { j: Job; name: string }) {
                   <>
                     <strong>{pct}%</strong>
                     <div>
-                      {rate(j.speed)}
+                      {rate(j.status === "transfer" ? j.speed : 0)}
                       <small>
-                        {j.speed
+                        {j.status === "transfer" && j.speed
                           ? Math.ceil((j.size - j.done) / j.speed) + " с"
                           : "—"}
                       </small>
@@ -369,7 +622,7 @@ function Active({ j, name }: { j: Job; name: string }) {
                   <span className="spin" />
                 )}
                 <div className="grow" />
-                {progress && !j.incoming && (
+                {progress && (
                   <button
                     title="Пауза / продолжить"
                     onClick={() =>
@@ -395,7 +648,7 @@ function Active({ j, name }: { j: Job; name: string }) {
             aria-expanded={expanded}
             onClick={() => toggle(!expanded)}
           >
-            Статистика · {j.route || "…"} <ChevronDown />
+            Статистика <ChevronDown />
           </button>
           <div className={"graph " + (expanded ? "show" : "")}>
             <div>
@@ -425,6 +678,90 @@ function Active({ j, name }: { j: Job; name: string }) {
     </section>
   );
 }
+function NetworkStatus({ v, say }: { v: View; say: (value: string) => void }) {
+  const relay = new Map([
+    ["online", "Подключён"],
+    ["unavailable", "Нет связи, повторяем подключение"],
+    ["denied", "Сервер отклонил подключение"],
+    ["incompatible", "Несовместимая версия протокола"],
+  ]);
+  const probe = new Map([
+    ["direct", "Прямое соединение"],
+    ["relay", "Через relay"],
+    ["connected", "Успешно"],
+    ["timeout", "Друг не ответил вовремя"],
+    ["unreachable", "Друг офлайн или адрес пока недоступен"],
+    ["handshake", "Не удалось завершить обмен с другом"],
+  ]);
+  const rows = [
+    [
+      "P2P-узел",
+      v.error
+        ? "Ошибка запуска, повторяем"
+        : !v.id
+          ? "Запускается"
+          : v.relay_only
+            ? "Только relay · UDP недоступен"
+            : "Запущен",
+    ],
+    [
+      "Relay",
+      !v.id ? "Ожидание запуска" : relay.get(v.relay || "") || "Подключение…",
+    ],
+    [
+      "Связь с друзьями",
+      Object.values(v.online).some(Boolean)
+        ? "Есть связь"
+        : "Нет подтверждённых соединений",
+    ],
+    [
+      "Последняя проверка друга",
+      probe.get(v.last_probe || "") || "Ещё не проводилась",
+    ],
+  ];
+  async function copy() {
+    // Only fixed labels. Never serialize snapshots, errors, paths or endpoint addresses.
+    const report = [
+      "YEET " +
+        installedVersion +
+        " · " +
+        (windows ? "Windows" : mac ? "macOS" : "Desktop"),
+      ...rows.map((row) => row.join(" — ")),
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(report);
+      say("Диагностика скопирована");
+    } catch {
+      say("Не удалось скопировать отчёт");
+    }
+  }
+  return (
+    <section className="network-status">
+      <h3>Сеть</h3>
+      {rows.map(([name, value]) => (
+        <div key={name}>
+          <span>{name}</span>
+          <b>{value}</b>
+        </div>
+      ))}
+      <button onClick={copy}>
+        <Copy size={16} />
+        Копировать диагностику
+      </button>
+    </section>
+  );
+}
+
+const preferences = [
+  ["settings", "Основные", SlidersHorizontal],
+  ["identity", "Аккаунт и профиль", UserRound],
+  ["limits", "Передачи и загрузки", ArrowRightLeft],
+  ["theme", "Оформление", Palette],
+  ["sounds", "Звуки", Volume2],
+  ["privacy", "Конфиденциальность", LockKeyhole],
+  ["system", "Сеть и интеграция", Monitor],
+  ["updates", "О приложении", Info],
+] as const;
 function App() {
   const [v, set] = useState<View>({
     id: "",
@@ -435,7 +772,7 @@ function App() {
     latest: {},
     contacts: {},
     folder: "",
-    active: null,
+    active: [],
     history: [],
     error: "",
   });
@@ -453,20 +790,68 @@ function App() {
         .catch(() => {});
     }
   }, []);
+  const [items, setItems] = useState<LibraryItem[]>([]);
+  const [seedOffer, offerSeed] = useState<LibraryItem>();
+  const lastJobs = useRef(new Map<string, string>());
+  useEffect(() => {
+    const completed = items.find(
+      (i) =>
+        i.status === "done" &&
+        !i.seed && !i.partial &&
+        i.available !== false &&
+        ["queued", "waiting", "loading"].includes(
+          lastJobs.current.get(i.id) || "",
+        ),
+    );
+    if (completed) offerSeed(completed);
+    lastJobs.current = new Map(items.map((i) => [i.id, i.status]));
+  }, [items]);
+  useEffect(() => {
+    if (!seedOffer) return;
+    const t = setTimeout(() => offerSeed(undefined), 15000);
+    return () => clearTimeout(t);
+  }, [seedOffer]);
+  const [tray, setTray] = useState(localStorage.tray === "1");
   const [room, enter] = useState("");
-  const [page, go] = useState("Панель"),
+  const [page, go] = useState("Главная"),
     [peer, select] = useState(""),
     [modal, show] = useState(""),
     [msg, say] = useState(""),
     [paths, file] = useState<string[]>([]),
-    [queue, enqueue] = useState<Pending[]>([]),
+    [sending, setSending] = useState(false),
+    [explorer, setExplorer] = useState(false),
     [hover, hoverId] = useState(""),
+    [downloadLimit, setDownloadLimit] = useState(
+      Number(localStorage.downloadLimit || 0),
+    ),
     [limit, setLimit] = useState(Number(localStorage.limit || 0)),
     [test, result] = useState(""),
     [, refresh] = useState(0),
     [drag, highlight] = useState(false);
   const requestedSearch = useRef("");
   const { props, picker } = useAppearance();
+  const category = preferences.find(([key]) => key === modal);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!modal) {
+      previousFocus.current?.focus({ preventScroll: true });
+      previousFocus.current = null;
+      return;
+    }
+    const dlg = document.querySelector<HTMLElement>(".dialog");
+    if (
+      !dlg?.contains(document.activeElement) &&
+      document.activeElement instanceof HTMLElement
+    )
+      previousFocus.current = document.activeElement;
+    if (
+      category &&
+      !dlg?.querySelector(".settings-nav")?.contains(document.activeElement)
+    )
+      dlg
+        ?.querySelector<HTMLElement>("[aria-current=page]")
+        ?.focus({ preventScroll: true });
+  }, [modal]);
   const [query, filter] = useState(""),
     [scope, scopeTo] = useState("Все"),
     [find, search] = useState("");
@@ -501,8 +886,11 @@ function App() {
   );
   useEffect(() => {
     localStorage.limit = String(limit);
-    invoke("set_limit", { mb: limit }).catch((e) => say(String(e)));
-  }, [limit]);
+    localStorage.downloadLimit = String(downloadLimit);
+    invoke("set_limit", { mb: limit, download: downloadLimit }).catch((e) =>
+      say(String(e)),
+    );
+  }, [limit, downloadLimit]);
   useEffect(() => {
     result("");
   }, [peer]);
@@ -512,51 +900,129 @@ function App() {
       const [ping, up, down, route] = await invoke<
         [number, number, number, string]
       >("speed_test", { id: peer });
-      result(
-        route +
-          " · " +
-          ping.toFixed(0) +
-          " мс · ↑ " +
-          rate(up) +
-          " · ↓ " +
-          rate(down),
-      );
+      result(ping.toFixed(0) + " мс · ↑ " + rate(up) + " · ↓ " + rate(down));
     } catch (e) {
       result(String(e));
     }
   }
-  function send() {
-    enqueue((q) => [
-      ...q,
-      ...paths.map((path) => ({ id: peer, path, key: crypto.randomUUID() })),
-    ]);
-    file([]);
-    show("");
-    go("Панель");
-  }
+  const queue = v.pending || [];
+  const account = v.account || guest;
+  const update = useEvents(v, items);
+  const feed=useFeed(account,v.drive,items,say);
+  const [editing, editItem] = useState<LibraryItem>(),
+    [filterId, filterFriend] = useState(""),
+    [focus, setFocus] = useState(""),
+    [uri, setUri] = useState(""),
+    [menu, context] = useState<{ id: string; x: number; y: number }>();
+  const person = account.people.find((p) => p.devices.includes(peer));
+  const opened = items.find((i) => i.id === focus && i.available);
+  const busyUpdate =
+    !!v.updating_blocked ||
+    !!v.active.length ||
+    items.some((x) => x.status === "loading");
+  const [driveBusy, resolving] = useState(false);
+  const resolveLink = (url: string) => {
+    setUri(url);
+    show("link");
+  };
   useEffect(() => {
-    const next = queue[0];
-    if (!next || v.active || !v.id) return;
-    let live = true;
-    const timer = setTimeout(async () => {
-      try {
-        await invoke("send_file", { id: next.id, path: next.path });
-      } catch (e) {
-        if (String(e).includes("Уже идёт")) {
-          set(await invoke<View>("snapshot"));
-          enqueue((q) => [...q]);
-          return;
-        }
-        say(String(e));
-      }
-      enqueue((q) => q.filter((i) => i.key !== next.key));
-      if (live) set(await invoke<View>("snapshot"));
-    }, 80);
+    const li = listen<string>("yeet-link", (e) => resolveLink(e.payload));
+    invoke<string>("current_link")
+      .then((url) => {
+        if (typeof url === "string" && url) resolveLink(url);
+      })
+      .catch(() => {});
     return () => {
-      live = false;
-      clearTimeout(timer);
+      li.then((f) => f());
     };
-  }, [queue, v.active, v.id, v.history.length]);
+  }, []);
+  useEffect(() => {
+    if (!uri || !v.session_ready || !account.username || driveBusy) return;
+    const id = publicationId(uri);
+    setUri("");
+    if (!id) {
+      say("Неверная ссылка YEET");
+      show("");
+      return;
+    }
+    resolving(true);
+    invoke("drive", { op: "sync", data: {} })
+      .then(() => invoke<LibraryItem[]>("library_items"))
+      .then((list) => {
+        if (!list.some((i) => i.id === id && i.managed && i.available))
+          throw Error("Публикация удалена или недоступна");
+        setItems(list);
+        setFocus(id);
+        show("publication");
+      })
+      .catch((e) => {
+        say(String(e));
+        show("");
+      })
+      .finally(() => resolving(false));
+  }, [uri, v.session_ready, account.username, driveBusy]);
+  useEffect(() => {
+    const off = () => context(undefined);
+    window.addEventListener("click", off);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("click", off);
+      window.removeEventListener("blur", off);
+    };
+  }, []);
+  useEffect(() => {
+    if (page !== "Общий диск") filterFriend("");
+  }, [page]);
+  async function manage(op: string) {
+    try {
+      if (person)
+        await invoke("account", { op, form: { username: person.username } });
+      else if (op === "remove")
+        await invoke("contact", { id: peer, name: null });
+      show("");
+      go("Главная");
+    } catch (e) {
+      say(String(e));
+    }
+  }
+  const incoming = account.people.filter(
+    (p) => p.relation === "incoming",
+  ).length;
+  useEffect(() => {
+    if (account.signed && !account.username && !account.offline)
+      show("account");
+  }, [account.signed, account.username, account.offline]);
+  const attempted = useRef(false);
+  useEffect(() => {
+    if (!v.id || !v.session_ready || !account.configured || attempted.current)
+      return;
+    attempted.current = true;
+    if (!account.signed && !modal && !Object.keys(v.contacts).length)
+      show("account");
+  }, [v.id, v.session_ready, account.configured, account.signed]);
+  async function send() {
+    if (sending || !peer) return;
+    setSending(true);
+    const failed = [];
+    for (const path of paths) {
+      try {
+        await invoke("send_file", { id: peer, path });
+      } catch (e) {
+        say(String(e));
+        failed.push(path);
+      }
+    }
+    file(failed);
+    setSending(false);
+    if (!failed.length) {
+      show("");
+      say("Добавлено в очередь");
+      if (page !== "Чат") go("Передачи");
+    }
+  }
+  function changeQueue(key: string, action: string) {
+    invoke("queue_action", { key, action }).catch((e) => say(String(e)));
+  }
   useEffect(() => {
     async function paste(e: ClipboardEvent) {
       if (
@@ -613,21 +1079,62 @@ function App() {
       choose(false);
     }
   }
+  useEffect(() => {
+    invoke("tray_preference", { enabled: tray }).catch((e) => say(String(e)));
+  }, [tray]);
   const win = getCurrentWindow();
-  const friends = Object.entries(v.contacts);
+  const friends = Object.entries(v.contacts).filter(
+    ([id]) => devices(account, id)[0] === id,
+  );
+  const isOnline = (id: string) =>
+    devices(account, id).some((d) => v.online[d]);
+  const profileName = account.name || nick;
   useEffect(() => {
     let alive = true;
+    let busy = false,
+      dirty = false;
     async function sync() {
-      try {
-        const next = await invoke<View>("snapshot");
-        if (alive) set(next);
-      } catch (e) {
-        say(String(e));
-      } finally {
-        if (alive) setTimeout(sync, 350);
+      if (busy) {
+        dirty = true;
+        return;
       }
+      busy = true;
+      do {
+        dirty = false;
+        await Promise.all([
+          invoke<View>("snapshot")
+            .then((value) => {
+              if (alive) set(value);
+            })
+            .catch((e) => say(String(e))),
+          invoke<LibraryItem[]>("library_items")
+            .then((value) => {
+              if (alive) setItems(value);
+            })
+            .catch((e) => say(String(e))),
+        ]);
+      } while (alive && dirty);
+      busy = false;
     }
-    sync();
+    const updates = listen("yeet-changed", sync);
+    updates.then(sync).catch((e) => {
+      say(String(e));
+      sync();
+    });
+    if (windows)
+      invoke<boolean>("explorer_menu", { enabled: null })
+        .then(setExplorer)
+        .catch(() => {});
+    const fromExplorer = async () => {
+      const picked = await invoke<string[]>("take_files");
+      if (alive && Array.isArray(picked) && picked.length) {
+        select("");
+        file((prev) => [...new Set([...prev, ...picked])]);
+        show("send");
+      }
+    };
+    const shell = listen("yeet-files", fromExplorer);
+    shell.then(fromExplorer).catch((e) => say(String(e)));
     const unsub = getCurrentWebview().onDragDropEvent(({ payload: p }) => {
       const target = (pos: { x: number; y: number }) =>
         document
@@ -639,18 +1146,19 @@ function App() {
       highlight(!id && (p.type === "over" || p.type === "enter"));
       if (p.type === "drop") {
         const id = target(p.position);
-        if (id) select(id);
-        else if (
-          !document.querySelector(".dialog") &&
-          !document.querySelector(".conversation")
-        )
-          select("");
+        const chat =
+          document.querySelector<HTMLElement>(".conversation")?.dataset.room;
+        if (!document.querySelector(".dialog")) select(id || chat || "");
+        else if (id) select(id);
         file(p.paths);
         show("send");
       }
     });
     return () => {
       alive = false;
+      updates.then((fn) => fn());
+      shell.then((fn) => fn());
+
       unsub.then((fn) => fn());
     };
   }, []);
@@ -659,12 +1167,13 @@ function App() {
     const t = setTimeout(() => say(""), 4200);
     return () => clearTimeout(t);
   }, [msg]);
+  const asking = [...v.active].reverse().find((j) => j.status === "ask")?.token;
   useEffect(() => {
-    if (v.active?.status === "ask") {
-      go("Панель");
+    if (asking != null) {
+      go("Передачи");
       show("");
     }
-  }, [v.active?.token]);
+  }, [asking]);
   async function pick(directory = false) {
     const p = await open({ multiple: !directory, directory });
     if (p) {
@@ -694,14 +1203,13 @@ function App() {
   };
   const rows = v.history.filter(
     (j) =>
-      page === "Панель" ||
-      ((page !== "Полученные" || j.incoming) &&
-        (scope === "Все" ||
-          (scope === "Ошибки"
-            ? j.status === "error"
-            : scope === "Отправлено"
-              ? !j.incoming
-              : j.incoming)) &&
+      page === "Главная" ||
+      ((scope === "Все" ||
+        (scope === "Ошибки"
+          ? j.status === "error"
+          : scope === "Отправлено"
+            ? !j.incoming
+            : j.incoming)) &&
         [j.file, v.contacts[j.peer]]
           .join(" ")
           .toLowerCase()
@@ -729,11 +1237,11 @@ function App() {
   function showHistory(term: string) {
     requestedSearch.current = term;
     show("");
-    if (page === "История") {
+    if (page === "Передачи") {
       scopeTo("Все");
       filter(term);
       requestedSearch.current = "";
-    } else go("История");
+    } else go("Передачи");
   }
   function openChat(id: string) {
     select(id);
@@ -763,9 +1271,22 @@ function App() {
   return (
     <Pictures.Provider value={v.pictures}>
       <div className={mac ? "app mac" : "app"} {...props}>
+        <div className="wallpaper" />
         <Ribbons />
         <header data-tauri-drag-region>
           <div data-tauri-drag-region className="grow" />
+          {update?.version && (
+            <button className="update-pill" onClick={() => show("updates")}>
+              <Download size={13} /> {update.version} ·{" "}
+              {update.phase === "ready"
+                ? busyUpdate
+                  ? "после передач"
+                  : "Установить"
+                : update.total
+                  ? Math.round((update.done / update.total) * 100) + "%"
+                  : "Загрузка"}
+            </button>
+          )}
           <button aria-label="Свернуть" onClick={() => win.minimize()}>
             <Minus />
           </button>
@@ -781,6 +1302,13 @@ function App() {
             <Mark />
             Yeet
           </div>
+          {mac && update?.version && (
+            <button onClick={() => show("updates")}>
+              <Download />
+              {update.version} ·{" "}
+              {update.phase === "ready" ? "Обновить" : "Загрузка"}
+            </button>
+          )}
           <button
             className="lookup"
             onClick={() => {
@@ -791,31 +1319,40 @@ function App() {
             <Search />
             Поиск <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
           </button>
-          {["Панель", "Отправить", "Полученные", "История"].map((s, i) => {
-            const Icon = [House, ArrowUpFromLine, ArrowDownToLine, History][i];
-            return (
-              <button
-                key={s}
-                className={page === s ? "chosen" : ""}
-                onClick={() => {
-                  select("");
-                  i === 1 ? show(friends.length ? "send" : "add") : go(s);
-                }}
-              >
-                <Icon />
-                {s}
-                {i === 0 && v.active && page !== "Панель" && (
-                  <span className="mini">
-                    {v.active.size
-                      ? Math.floor((v.active.done * 100) / v.active.size) + "%"
-                      : "…"}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {["Главная", "Общий диск", "Игры", "Передачи", "Загрузки"].map(
+            (s, i) => {
+              const Icon = [
+                House,
+                HardDrive,
+                Gamepad2,
+                ArrowRightLeft,
+                ArrowDownToLine,
+              ][i];
+              return (
+                <button
+                  key={s}
+                  className={page === s ? "chosen" : ""}
+                  onClick={() => {
+                    select("");
+                    go(s);
+                  }}
+                >
+                  <Icon />
+                  {s}
+                  {i === 3 && v.active.length > 0 && (
+                    <span className="mini">{v.active.length}</span>
+                  )}
+                </button>
+              );
+            },
+          )}
           <h4>
             Друзья{" "}
+            {incoming > 0 && (
+              <button className="requests" onClick={() => show("add")}>
+                {incoming}
+              </button>
+            )}
             <button title="Добавить друга" onClick={() => show("add")}>
               <Plus />
             </button>
@@ -825,6 +1362,15 @@ function App() {
               <button
                 key={id}
                 data-peer={id}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  select(id);
+                  context({
+                    id,
+                    x: Math.min(innerWidth - 245, e.clientX),
+                    y: Math.min(innerHeight - 344, e.clientY),
+                  });
+                }}
                 className={
                   hover === id
                     ? "target"
@@ -838,18 +1384,30 @@ function App() {
                   go("Чат");
                 }}
               >
-                <Avatar id={id} name={n} />
-                <b>{n}</b>
-                {v.latest[id] != null &&
-                  String(v.latest[id]) !== localStorage["seen-" + id] && (
-                    <span className="unread" title="Новое сообщение">
-                      ✉
-                    </span>
-                  )}
+                <Avatar
+                  id={
+                    devices(account, id).find(
+                      (d) => v.pictures[d] && v.online[d],
+                    ) ||
+                    devices(account, id).find((d) => v.pictures[d]) ||
+                    id
+                  }
+                  name={n}
+                />
+                <b title={n}>{n.split(" · @")[0]}</b>
+                {devices(account, id).some(
+                  (d) =>
+                    v.latest[d] != null &&
+                    String(v.latest[d]) !== localStorage["seen-" + d],
+                ) && (
+                  <span className="unread" title="Новое сообщение">
+                    <Mailbox size={14} />
+                  </span>
+                )}
                 <i
-                  className={v.online[id] ? "on" : "off"}
+                  className={isOnline(id) ? "on" : "off"}
                   title={
-                    v.online[id]
+                    isOnline(id)
                       ? "В сети"
                       : id in v.online
                         ? "Недоступен"
@@ -858,9 +1416,7 @@ function App() {
                 />
               </button>
             ))}
-            {!friends.length && (
-              <small>Добавьте друга по ID, чтобы отправить файл.</small>
-            )}
+            {!friends.length && <small>Найдите друга по @username.</small>}
           </div>
           <button className="look" onClick={() => show("theme")}>
             <Palette />
@@ -871,8 +1427,8 @@ function App() {
             title="Настройки"
             onClick={() => show("settings")}
           >
-            <Avatar name={nick} id="0" />
-            <b>{nick}</b>
+            <Avatar name={profileName} id="0" />
+            <b>{profileName}</b>
             <Settings />
           </button>
         </aside>
@@ -890,7 +1446,14 @@ function App() {
           ) : (
             <>
               <div className="title">
-                <h1>{page === "Панель" ? "Передачи" : page}</h1>
+                <h1>{page}</h1>
+                {account.username && page === "Главная" && (
+                  <>
+                  <button aria-label="Активность друзей" title="Активность друзей" onClick={()=>show("feed")}><Mailbox/>{feed.rows.length||""}</button>
+                  <button title="Среди друзей" onClick={() => show("rating")}>
+                    <Trophy />
+                  </button></>
+                )}
                 <div className="line">
                   <button
                     className="folder-btn"
@@ -900,177 +1463,297 @@ function App() {
                     <FolderOpen />
                   </button>
                   <button onClick={() => show("add")}>
-                    <Copy />
-                    Мой ID
+                    <UserRoundPlus />
+                    Добавить друга {incoming > 0 && "· " + incoming}
                   </button>
                 </div>
               </div>
-              {page !== "Панель" && (
-                <>
-                  <div className="line history-tools">
-                    <label className="searchbox">
-                      <Search />
-                      <input
-                        placeholder="Имя файла или друга"
-                        value={query}
-                        onChange={(e) => filter(e.target.value)}
-                      />
-                    </label>
-                    <select
-                      aria-label="Фильтр истории"
-                      value={scope}
-                      onChange={(e) => scopeTo(e.target.value)}
-                    >
-                      {(page === "Полученные"
-                        ? ["Все", "Ошибки"]
-                        : ["Все", "Получено", "Отправлено", "Ошибки"]
-                      ).map((t) => (
-                        <option key={t}>{t}</option>
-                      ))}
-                    </select>
-                  </div>
-                  {page === "История" && (
-                    <small>
-                      За последние {v.history.length} операций · Получено{" "}
-                      {total(true)} · Отправлено {total(false)}
-                    </small>
-                  )}
-                </>
+              {account.offline && (
+                <small>
+                  Список друзей не обновляется. Сохранённые контакты доступны.
+                </small>
               )}
-              {!!queue.length && (
-                <section className="queue">
-                  <b>Очередь · {queue.length}</b>
-                  {queue.map((item, index) => (
-                    <div className="line" key={item.key}>
-                      <b>
-                        {basename(item.path)} → {v.contacts[item.id]}
-                      </b>
-                      {index > 0 && (
-                        <button
-                          title="Переместить вверх"
-                          onClick={() =>
-                            enqueue((q) => {
-                              const next = [...q];
-                              [next[index], next[index - 1]] = [
-                                next[index - 1],
-                                next[index],
-                              ];
-                              return next;
-                            })
-                          }
-                        >
-                          <ArrowUp />
-                        </button>
-                      )}
-                      <button
-                        title="Убрать"
-                        onClick={() =>
-                          enqueue((q) => q.filter((x) => x.key !== item.key))
-                        }
-                      >
-                        <X />
-                      </button>
-                    </div>
-                  ))}
-                </section>
-              )}
-              {v.error && <p>{v.error}</p>}
-              {page === "Панель" && (
+              {(page === "Общий диск" || page === "Загрузки") && (
                 <>
-                  {v.active ? (
-                    <Active
-                      key={v.active.token}
-                      j={v.active}
-                      name={v.contacts[v.active.peer] || short(v.active.peer)}
-                    />
-                  ) : !friends.length ? (
-                    <section className="welcome">
-                      <div>
-                        <ShieldCheck />
-                        <h2>С кем делимся?</h2>
-                        <p>
-                          Обменяйтесь ID и добавьте друг друга.
-                          <br />
-                          Каждый файл принимаете вручную.
-                        </p>
-                        {add}
-                      </div>
-                      <div className="art">
-                        <Flight />
-                      </div>
-                    </section>
-                  ) : (
-                    drop
-                  )}
-                  <div className="recent">
-                    <h3>Недавние</h3>
-                    <button onClick={() => go("История")}>
-                      Вся история <ChevronRight />
+                  {filterId && (
+                    <button onClick={() => filterFriend("")}>
+                      {v.contacts[filterId]} <X />
                     </button>
-                  </div>
+                  )}
+                  {v.drive?.unavailable && (
+                    <small>
+                      Не удалось обновить каталог. Доступ к публикациям проверим
+                      при подключении.
+                    </small>
+                  )}
+                  <Disk
+                    inspect={x=>{setFocus(x.id);show("publication")}}
+                    items={
+                      filterId && page === "Общий диск"
+                        ? items.filter((i) =>
+                            devices(account, filterId).includes(i.author),
+                          )
+                        : items
+                    }
+                    link={resolveLink}
+                    edit={(x) => {
+                      editItem(x);
+                      show("publish");
+                    }}
+                    downloads={page === "Загрузки"}
+                    friends={Object.fromEntries(friends)}
+                    publish={() => {
+                      editItem(undefined);
+                      show(
+                        account.username || friends.length ? "publish" : "add",
+                      );
+                    }}
+                    say={say}
+                    folder={v.folder}
+                  />
                 </>
               )}
-              {rows.slice(0, page === "Панель" ? 3 : 50).map((j) => (
-                <div key={j.token} className="row line">
-                  <span className="file">
-                    <Kind file={j.file} />
-                  </span>
-                  <div>
-                    <b title={j.file}>{j.file}</b>
-                    <small>
-                      {j.incoming ? "↓ " : "↑ "}
-                      {v.contacts[j.peer] || short(j.peer)} · {unit(j.size)}
-                      {j.finished
-                        ? " · " +
-                          new Date(j.finished * 1000).toLocaleString("ru", {
-                            day: "numeric",
-                            month: "short",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })
-                        : ""}
-                    </small>
-                  </div>
-                  <span className={j.status} title={j.message}>
-                    {j.status === "done"
-                      ? j.incoming
-                        ? "Получено"
-                        : "Доставлено"
-                      : j.message}
-                  </span>
-                  {j.status === "done" && <Check />}
-                </div>
-              ))}
-              {!rows.length && (
+              {page === "Игры" && (
                 <div className="empty">
-                  <History />
-                  {v.history.length
-                    ? "Нет подходящих передач"
-                    : "Здесь появятся завершённые передачи"}
+                  <Gamepad2 />
+                  Игровая библиотека пока недоступна
                 </div>
               )}
-              {page === "Панель" && v.active && drop}
-              {page === "Панель" && (
-                <footer>
-                  <span>
-                    <ShieldCheck />
-                    Шифрование
-                  </span>
-                  <span title="Объём за последние 50 операций">
-                    <ArrowDownLeft />
-                    {total(true)} <ArrowUpRight />
-                    {total(false)}
-                  </span>
-                  <span title="Доступные друзья">
-                    <i />
-                    {friends.filter(([id]) => v.online[id]).length} в сети
-                  </span>
-                </footer>
-              )}
-              {page === "Полученные" && (
-                <p>
-                  <FolderOpen /> {v.folder}
-                </p>
+              {(page === "Передачи" || page === "Главная") && (
+                <>
+                  {page === "Передачи" && (
+                    <>
+                      <div className="line history-tools">
+                        <label className="searchbox">
+                          <Search />
+                          <input
+                            placeholder="Имя файла или друга"
+                            value={query}
+                            onChange={(e) => filter(e.target.value)}
+                          />
+                        </label>
+                        <select
+                          aria-label="Фильтр истории"
+                          value={scope}
+                          onChange={(e) => scopeTo(e.target.value)}
+                        >
+                          {["Все", "Получено", "Отправлено", "Ошибки"].map(
+                            (t) => (
+                              <option key={t}>{t}</option>
+                            ),
+                          )}
+                        </select>
+                      </div>
+                      {page === "Передачи" && (
+                        <small>
+                          За последние {v.history.length} операций · Получено{" "}
+                          {total(true)} · Отправлено {total(false)}
+                        </small>
+                      )}
+                    </>
+                  )}
+                  {!!queue.length && (
+                    <section className="queue">
+                      <b>Очередь · {queue.length}</b>
+                      {queue.map((item, index) => (
+                        <div className="line" key={item.key}>
+                          <div>
+                            <b>
+                              {basename(item.path)} → {v.contacts[item.id]}
+                            </b>
+                            <small>
+                              {item.error ||
+                                (isOnline(item.id)
+                                  ? "Подготовка…"
+                                  : "Когда друг будет в сети")}
+                            </small>
+                          </div>
+                          {item.error && (
+                            <button
+                              title="Повторить"
+                              onClick={() => changeQueue(item.key, "retry")}
+                            >
+                              <Play />
+                            </button>
+                          )}
+                          {index > 0 && (
+                            <button
+                              title="Переместить в начало"
+                              onClick={() => changeQueue(item.key, "first")}
+                            >
+                              <ArrowUp />
+                            </button>
+                          )}
+                          <button
+                            title="Убрать"
+                            onClick={() => changeQueue(item.key, "cancel")}
+                          >
+                            <X />
+                          </button>
+                        </div>
+                      ))}
+                    </section>
+                  )}
+                  {v.error && <p>{v.error}</p>}
+                  {v.active.map((j) => (
+                    <Active
+                      key={j.token}
+                      j={j}
+                      name={v.contacts[j.peer] || short(j.peer)}
+                    />
+                  ))}
+                  {page === "Передачи" && (
+                    <button
+                      className="probe"
+                      onClick={() => show(friends.length ? "send" : "add")}
+                    >
+                      <Plus />
+                      Отправить файл
+                    </button>
+                  )}
+                  {page === "Главная" && (
+                    <>
+                      {!friends.length ? (
+                        <section className="welcome">
+                          <div>
+                            <ShieldCheck />
+                            <h2>С кем делимся?</h2>
+                            <p>
+                              Найдите друга по @username.
+                              <br />
+                              Каждый файл принимаете вручную.
+                            </p>
+                            {add}
+                          </div>
+                          <div className="art">
+                            <Flight />
+                          </div>
+                        </section>
+                      ) : (
+                        drop
+                      )}
+                      <div className="recent">
+                        <h3>Активность</h3>
+                        <button onClick={() => go("Передачи")}>
+                          Вся история <ChevronRight />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {(page === "Главная"
+                    ? [
+                        ...rows,
+                        ...items.filter((x) => x.seen > 0 && x.author !== v.id),
+                      ]
+                        .sort(
+                          (a, b) =>
+                            ("seen" in b ? b.seen : b.finished || 0) -
+                            ("seen" in a ? a.seen : a.finished || 0),
+                        )
+                        .slice(0, 5)
+                    : rows
+                  ).map((j) =>
+                    "seen" in j ? (
+                      <button
+                        className="row line activity"
+                        key={j.id}
+                        onClick={() => go("Общий диск")}
+                      >
+                        <span className="file">
+                          {j.folder ? <FolderOpen /> : <Kind file={j.name} />}
+                        </span>
+                        <div>
+                          <b>{j.name}</b>
+                          <small>
+                            {v.contacts[j.author] || short(j.author)} ·
+                            Публикация на общем диске · {unit(j.size)}
+                          </small>
+                        </div>
+                        <ChevronRight />
+                      </button>
+                    ) : (
+                      <div key={j.token} className="row line">
+                        <span className="file">
+                          <Kind file={j.file} />
+                        </span>
+                        <div>
+                          <b title={j.file}>{j.file}</b>
+                          <small>
+                            {j.incoming ? "↓ " : "↑ "}
+                            {v.contacts[j.peer] || short(j.peer)} ·{" "}
+                            {unit(j.size)}
+                            {j.finished
+                              ? " · " +
+                                new Date(j.finished * 1000).toLocaleString(
+                                  "ru",
+                                  {
+                                    day: "numeric",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  },
+                                )
+                              : ""}
+                          </small>
+                        </div>
+                        <span className={j.status} title={j.message}>
+                          {j.status === "done"
+                            ? j.incoming
+                              ? "Получено"
+                              : "Доставлено"
+                            : j.message}
+                        </span>
+                        {j.status === "done" && (
+                          <>
+                            <small>{Math.ceil(j.elapsed)} с</small>
+                            {j.incoming && (
+                              <button
+                                title="Открыть папку"
+                                onClick={() =>
+                                  invoke("received_file", {
+                                    token: j.token,
+                                    mode: "folder",
+                                  }).catch((e) => say(String(e)))
+                                }
+                              >
+                                <FolderOpen />
+                              </button>
+                            )}
+                            <Check />
+                          </>
+                        )}
+                      </div>
+                    ),
+                  )}
+                  {!rows.length &&
+                    (page !== "Главная" ||
+                      !items.some((x) => x.seen > 0 && x.author !== v.id)) && (
+                      <div className="empty">
+                        <History />
+                        {v.history.length
+                          ? "Нет подходящих передач"
+                          : "Здесь появятся завершённые передачи"}
+                      </div>
+                    )}
+
+                  {page === "Главная" && (
+                    <footer>
+                      <span>
+                        <ShieldCheck />
+                        Шифрование
+                      </span>
+                      <span title="Объём за последние 50 операций">
+                        <ArrowDownLeft />
+                        {total(true)} <ArrowUpRight />
+                        {total(false)}
+                      </span>
+                      <span title="Доступные друзья">
+                        <i />
+                        {friends.filter(([id]) => isOnline(id)).length} в сети
+                      </span>
+                    </footer>
+                  )}
+                </>
               )}
             </>
           )}
@@ -1083,23 +1766,443 @@ function App() {
             }}
           >
             <section
-              className={"dialog " + modal}
+              className={"dialog " + (category ? "preferences" : modal)}
+              aria-label={category ? "Настройки" : undefined}
               role="dialog"
               aria-modal="true"
               onKeyDown={(e) => {
+                if (e.key === "Tab") {
+                  const entries = Array.from(
+                    e.currentTarget.querySelectorAll<HTMLElement>(
+                      "button:not(:disabled),input:not(:disabled),select,textarea,summary,[tabindex='0']",
+                    ),
+                  ).filter((x) => x.getClientRects().length);
+                  const last = entries.at(-1);
+                  if (e.shiftKey && document.activeElement === entries[0]) {
+                    e.preventDefault();
+                    last?.focus();
+                  }
+                  if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    entries[0]?.focus();
+                  }
+                }
                 if (e.key === "Escape") show("");
               }}
             >
               <button
-                autoFocus
+                autoFocus={!category}
                 aria-label="Закрыть"
                 className="close"
                 onClick={() => show("")}
               >
                 <X />
               </button>
-              {modal === "theme" ? (
-                picker
+              {category ? (
+                <>
+                  <nav className="settings-nav">
+                    <h2>Настройки</h2>
+                    {preferences.map(([key, label, Icon]) => (
+                      <button
+                        key={key}
+                        aria-current={key === modal ? "page" : undefined}
+                        onClick={() => show(key)}
+                      >
+                        <Icon />
+                        {label}
+                      </button>
+                    ))}
+                  </nav>
+                  <div className="settings-body" key={modal}>
+                    <h2>{category[1]}</h2>
+                    {modal === "settings" ? (
+                      <>
+                        <p>Поведение окна</p>
+                        <label className="line choice">
+                          <input
+                            type="checkbox"
+                            checked={tray}
+                            onChange={(e) => {
+                              setTray(e.target.checked);
+                              localStorage.tray = e.target.checked ? "1" : "0";
+                            }}
+                          />
+                          При закрытии сворачивать в трей
+                        </label>
+
+                        <small>
+                          В трее YEET продолжит принимать сообщения и передавать
+                          файлы.
+                        </small>
+                        <p>Быстрые действия</p>
+                        <div className="shortcuts">
+                          {[
+                            ["Поиск", "K"],
+                            ["Настройки", ","],
+                            ["Вставить файл в чат", "V"],
+                          ].map(([n, k]) => (
+                            <div key={n}>
+                              {n}
+                              <kbd>
+                                {mac ? "⌘" : "Ctrl"} + {k}
+                              </kbd>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : modal === "identity" ? (
+                      <>
+                        <div className="line">
+                          <Avatar id="0" name={nick} />
+                          {portrait("0")}
+                          {v.pictures["0"] && (
+                            <button
+                              title="Убрать аватар"
+                              onClick={() =>
+                                invoke("change_avatar", { data: "" }).catch(
+                                  (e) => say(String(e)),
+                                )
+                              }
+                            >
+                              <Trash2 />
+                            </button>
+                          )}
+                        </div>
+                        <small>Фото увидят взаимно добавленные друзья.</small>
+                        {!account.signed && (
+                          <>
+                            <p>Локальное имя</p>
+                            <input
+                              maxLength={24}
+                              defaultValue={nick}
+                              onChange={(e) => {
+                                rename(
+                                  (localStorage.nick =
+                                    e.target.value.trim() || "Мой профиль"),
+                                );
+                              }}
+                            />
+                          </>
+                        )}
+
+                        <Accounts
+                          user={account}
+                          settings
+                          close={() => show("")}
+                          legacy={() => show("legacy")}
+                        />
+                      </>
+                    ) : modal === "limits" ? (
+                      <>
+                        <p>Полученные файлы</p>
+                        <code>{v.folder}</code>
+                        <div className="line" style={{ margin: "12px 0" }}>
+                          <button
+                            className="primary"
+                            disabled={choosing}
+                            onClick={() => downloads()}
+                          >
+                            <FolderOpen />
+                            Выбрать папку
+                          </button>
+                          <button
+                            disabled={choosing}
+                            onClick={() => downloads(true)}
+                          >
+                            По умолчанию
+                          </button>
+                        </div>
+                        <small>
+                          Только для новых передач. Для докачки выберите прежнюю
+                          папку.
+                        </small>
+                        <p>Лимит загрузки, МБ/с · 0 без ограничений</p>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000}
+                          value={downloadLimit || ""}
+                          placeholder="Без ограничений"
+                          onChange={(e) =>
+                            setDownloadLimit(
+                              Math.min(
+                                10000,
+                                Math.max(
+                                  0,
+                                  Math.floor(Number(e.target.value) || 0),
+                                ),
+                              ),
+                            )
+                          }
+                        />
+                        <p>Лимит отдачи, МБ/с · 0 без ограничений</p>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000}
+                          value={limit || ""}
+                          placeholder="Без ограничений"
+                          onChange={(e) =>
+                            setLimit(
+                              Math.min(
+                                10000,
+                                Math.max(
+                                  0,
+                                  Math.floor(Number(e.target.value) || 0),
+                                ),
+                              ),
+                            )
+                          }
+                        />
+                      </>
+                    ) : modal === "theme" ? (
+                      picker
+                    ) : modal === "sounds" ? (
+                      <Sounds say={say} />
+                    ) : modal === "privacy" ? (
+                      <>
+                        <p>Разрешения друзей</p>
+                        <small>
+                          Выберите друга, чтобы изменить доступ к файлам и
+                          сообщениям.
+                        </small>
+                        {friends.map(([friend, n]) => (
+                          <button
+                            className="setting-row"
+                            key={friend}
+                            onClick={() => {
+                              select(friend);
+                              show("friend");
+                            }}
+                          >
+                            <Avatar id={friend} name={n} />
+                            {n}
+                            <ChevronRight />
+                          </button>
+                        ))}
+                        {!friends.length && (
+                          <small>Пока нет добавленных друзей</small>
+                        )}
+                        {account.signed && (
+                          <>
+                            <p>Статистика</p>
+                            <label className="line choice">
+                              <input
+                                type="checkbox"
+                                checked={!!v.drive?.participate}
+                                onChange={(e) =>
+                                  invoke("drive", {
+                                    op: "participate",
+                                    data: { enabled: e.target.checked },
+                                  }).catch((e) => say(String(e)))
+                                }
+                              />
+                              Участвовать в рейтинге друзей
+                            </label>
+                            <small>
+                              Друзья увидят объёмы завершённых передач без
+                              названий файлов.
+                            </small>
+                          </>
+                        )}
+                      </>
+                    ) : modal === "system" ? (
+                      <>
+                        <NetworkStatus v={v} say={say} />
+                        <p>Интеграция с системой</p>
+                        {windows && (
+                          <label className="line choice">
+                            <input
+                              type="checkbox"
+                              checked={explorer}
+                              onChange={(e) =>
+                                invoke<boolean>("explorer_menu", {
+                                  enabled: e.target.checked,
+                                })
+                                  .then(setExplorer)
+                                  .catch((e) => say(String(e)))
+                              }
+                            />
+                            «Отправить через YEET» в Проводнике
+                          </label>
+                        )}
+                        {windows && (
+                          <>
+                            <button
+                              className="probe"
+                              onClick={() =>
+                                invoke("firewall_settings").catch((e) =>
+                                  say(String(e)),
+                                )
+                              }
+                            >
+                              <ShieldCheck />
+                              Разрешения брандмауэра Windows
+                            </button>
+                            <small>
+                              Если Windows не показала запрос, проверьте доступ
+                              Yeet для вашей частной сети.
+                            </small>
+                          </>
+                        )}
+
+                        <p>Ссылки YEET</p>
+                        <small>
+                          Ссылки yeet:// открываются установленным приложением.
+                          Если переход не сработал, вставьте ссылку в поиск на
+                          общем диске.
+                        </small>
+                      </>
+                    ) : (
+                      <>
+                        <div className="about-brand">
+                          <Mark />
+                          <div>
+                            <strong>YEET</strong>
+                            <small>0.9.4</small>
+                          </div>
+                        </div>
+                        <small>Установленная версия {installedVersion}</small>
+                        <p>Обновления</p>
+                        <UpdateInfo u={update} busy={busyUpdate} say={say} />
+                        <small>
+                          Проверяем при запуске и каждые четыре часа. Установка
+                          только после вашего подтверждения.
+                        </small>
+                      </>
+                    )}
+                  </div>
+                </>
+              ) : modal === "feed" ? (
+                <FriendsFeed feed={feed} open={row=>{
+                  if(row.id)resolveLink(shareLink(row.id))
+                  else if(row.device){select(row.device);show("friend")}
+                  else show("add")
+                }}/>
+              ) : modal === "rating" ? (
+                <Leaders v={v} say={say} Avatar={Avatar} />
+              ) : modal === "link" ? (
+                <>
+                  <h2>Ссылка YEET</h2>
+                  {!account.username ? (
+                    <button onClick={() => show("account")}>
+                      Войти для просмотра
+                    </button>
+                  ) : (
+                    <p>Проверяем доступ…</p>
+                  )}
+                </>
+              ) : modal === "publication" ? (
+                opened ? (
+                  <>
+                    <h2>{opened.name}</h2>
+                    <p>{opened.description}</p>
+                    <small>
+                      {unit(opened.size)} ·{" "}
+                      {v.contacts[opened.author] || "Моя публикация"} ·
+                      Источников в сети: {opened.sources}
+                    </small>
+                    {!opened.owned && opened.status!=="done" && <Contents key={opened.id} item={opened} finish={()=>{show("");go("Загрузки")}}/>}
+                    <button
+                      className="primary"
+                      onClick={async () => {
+                        try {
+                          if (!opened.status)
+                            await invoke("library_action", {
+                              id: opened.id,
+                              action: "download",
+                              seed: false,
+                            });
+                          show("");
+                          go(opened.owned ? "Общий диск" : "Загрузки");
+                        } catch (e) {
+                          say(String(e));
+                        }
+                      }}
+                    >
+                      {opened.status
+                        ? "Открыть"
+                        : opened.folder ? "Всю папку в очередь" : opened.sources
+                          ? "Скачать"
+                          : "В очередь"}
+                    </button>
+                  </>
+                ) : (
+                  <p>Публикация недоступна</p>
+                )
+              ) : modal === "friend" ? (
+                <>
+                  <Avatar id={peer} name={v.contacts[peer] || ""} />
+                  <h2>{v.contacts[peer]}</h2>
+                  <small>{isOnline(peer) ? "В сети" : "Не в сети"}</small>
+                  {["chat", "files"].map((k) => (
+                    <label className="line" key={k}>
+                      <input
+                        type="checkbox"
+                        checked={
+                          !v.restrictions?.[
+                            person ? "@" + person.username : peer
+                          ]?.includes(k)
+                        }
+                        onChange={(e) =>
+                          invoke("permission", {
+                            id: peer,
+                            kind: k,
+                            allow: e.target.checked,
+                          }).catch((e) => say(String(e)))
+                        }
+                      />
+                      {k === "chat"
+                        ? "Получать сообщения на этом устройстве"
+                        : "Принимать файлы на этом устройстве"}
+                    </label>
+                  ))}
+                  {person && (
+                    <label className="line">
+                      <input
+                        type="checkbox"
+                        checked={!v.drive?.denied?.includes(person.username)}
+                        onChange={(e) =>
+                          invoke("drive", {
+                            op: "permission",
+                            data: {
+                              username: person.username,
+                              allow: e.target.checked,
+                            },
+                          }).catch((e) => say(String(e)))
+                        }
+                      />
+                      Доступ к моим публикациям в каталоге
+                    </label>
+                  )}
+                  <button
+                    onClick={() => {
+                      filterFriend(peer);
+                      go("Общий диск");
+                      show("");
+                    }}
+                  >
+                    Открыть публикации
+                  </button>
+                </>
+              ) : modal === "remove" || modal === "block" ? (
+                <>
+                  <h2>
+                    {modal === "remove" ? "Удалить из друзей" : "Заблокировать"}{" "}
+                    {v.contacts[peer]}?
+                  </h2>
+                  <button className="primary" onClick={() => manage(modal)}>
+                    Подтвердить
+                  </button>
+                </>
+              ) : modal === "publish" ? (
+                <Publish
+                  account={account}
+                  item={editing}
+                  friends={friends}
+                  say={say}
+                  close={() => show("")}
+                />
               ) : modal === "search" ? (
                 <>
                   <h2>Быстрый поиск</h2>
@@ -1124,8 +2227,17 @@ function App() {
                       key={id}
                       onClick={() => openChat(id)}
                     >
-                      <Avatar id={id} name={n} />
-                      <b>{n}</b>
+                      <Avatar
+                        id={
+                          devices(account, id).find(
+                            (d) => v.pictures[d] && v.online[d],
+                          ) ||
+                          devices(account, id).find((d) => v.pictures[d]) ||
+                          id
+                        }
+                        name={n}
+                      />
+                      <b title={n}>{n.split(" · @")[0]}</b>
                       <ChevronRight />
                     </button>
                   ))}
@@ -1149,7 +2261,17 @@ function App() {
                     Добавить друга
                   </button>
                 </>
-              ) : modal === "add" ? (
+              ) : modal === "add" || modal === "account" ? (
+                <Accounts
+                  key={modal}
+                  user={account}
+                  settings={modal === "account"}
+                  close={() => {
+                    show(paths.length ? "send" : "");
+                  }}
+                  legacy={() => show("legacy")}
+                />
+              ) : modal === "legacy" ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1221,73 +2343,6 @@ function App() {
                     Добавить или обновить
                   </button>
                 </form>
-              ) : modal === "settings" ? (
-                <>
-                  <h2>Настройки</h2>
-                  <div className="line">
-                    <Avatar id="0" name={nick} />
-                    {portrait("0")}
-                    {v.pictures["0"] && (
-                      <button
-                        title="Убрать аватар"
-                        onClick={() => invoke("change_avatar", { data: "" })}
-                      >
-                        <Trash2 />
-                      </button>
-                    )}
-                  </div>
-                  <small>Фото увидят взаимно добавленные друзья.</small>
-                  <p>Лимит отдачи, МБ/с · 0 без ограничений</p>
-                  <input
-                    type="number"
-                    min={0}
-                    max={10000}
-                    value={limit || ""}
-                    placeholder="Без ограничений"
-                    onChange={(e) =>
-                      setLimit(
-                        Math.min(
-                          10000,
-                          Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                        ),
-                      )
-                    }
-                  />
-                  <p>Локальное имя</p>
-                  <input
-                    maxLength={24}
-                    defaultValue={nick}
-                    onChange={(e) => {
-                      rename(
-                        (localStorage.nick =
-                          e.target.value.trim() || "Мой профиль"),
-                      );
-                    }}
-                  />
-                  <button className="probe" onClick={() => show("theme")}>
-                    <Palette />
-                    Оформление и анимации
-                  </button>{" "}
-                  <p>Полученные файлы</p>
-                  <code>{v.folder}</code>
-                  <div className="line" style={{ margin: "12px 0" }}>
-                    <button
-                      className="primary"
-                      disabled={choosing}
-                      onClick={() => downloads()}
-                    >
-                      <FolderOpen />
-                      Выбрать папку
-                    </button>
-                    <button disabled={choosing} onClick={() => downloads(true)}>
-                      По умолчанию
-                    </button>
-                  </div>
-                  <small>
-                    Только для новых передач. Для докачки выберите прежнюю
-                    папку.
-                  </small>
-                </>
               ) : (
                 <>
                   <h2>Отправить файл</h2>
@@ -1295,7 +2350,7 @@ function App() {
                     <option value="">Выберите друга</option>
                     {friends.map(([id, n]) => (
                       <option key={id} value={id}>
-                        {n} · {short(id)}
+                        {n}
                       </option>
                     ))}
                   </select>
@@ -1303,27 +2358,38 @@ function App() {
                     <>
                       <div className="line">
                         <Avatar name={v.contacts[peer] || "?"} id={peer} />
-                        <small>Аватар друга обновляется автоматически</small>
+                        <small>
+                          {isOnline(peer)
+                            ? "В сети"
+                            : "Отправим, когда друг появится в сети"}
+                        </small>
                       </div>
-                      <button
-                        className="probe"
-                        disabled={test === "Измеряем…"}
-                        onClick={measure}
-                      >
-                        Тест соединения · 4 МБ
-                      </button>
-                      {test && <p>{test}</p>}
                       <details>
-                        <summary>Проверить ID</summary>
-                        <code>{peer}</code>
+                        <summary>Дополнительно</summary>
                         <button
-                          onClick={() =>
-                            run("contact", { id: peer, name: null })
-                          }
+                          className="probe"
+                          disabled={test === "Измеряем…"}
+                          onClick={measure}
                         >
-                          <Trash2 />
-                          Удалить друга
+                          Проверить связь
                         </button>
+                        {test && <p>{test}</p>}
+                        {account.people.some((p) =>
+                          p.devices.includes(peer),
+                        ) ? (
+                          <button onClick={() => show("add")}>
+                            Управление друзьями
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() =>
+                              run("contact", { id: peer, name: null })
+                            }
+                          >
+                            <Trash2 />
+                            Удалить друга
+                          </button>
+                        )}
                       </details>
                     </>
                   )}
@@ -1355,10 +2421,14 @@ function App() {
                       )}
                       <button
                         className="primary submit"
-                        disabled={!peer || !paths.length}
+                        disabled={!peer || !paths.length || sending}
                         onClick={send}
                       >
-                        {v.active || queue.length ? "В очередь" : "Отправить"}
+                        {sending
+                          ? "Подготовка…"
+                          : peer && !isOnline(peer)
+                            ? "В очередь"
+                            : "Отправить"}
                         {paths.length > 1 ? " · " + paths.length : ""}
                       </button>
                     </>
@@ -1368,10 +2438,84 @@ function App() {
             </section>
           </div>
         )}
+        {menu && (
+          <div
+            className="friend-menu"
+            style={{ left: menu.x, top: menu.y }}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <button
+              onClick={() => {
+                enter(menu.id);
+                go("Чат");
+              }}
+            >
+              <MessageCircle />
+              Открыть чат
+            </button>
+            <button onClick={() => pick()}>
+              <FileUp />
+              Отправить файл
+            </button>
+            <button
+              onClick={() => {
+                filterFriend(menu.id);
+                go("Общий диск");
+              }}
+            >
+              <HardDrive />
+              Публикации
+            </button>
+            <button onClick={() => show("friend")}>
+              <UserRound />
+              Профиль
+            </button>
+            <button onClick={() => show("friend")}>
+              <Shield />
+              Разрешения
+            </button>
+            <button onClick={() => show("remove")}>
+              <Trash2 />
+              Удалить из друзей
+            </button>
+            {person && (
+              <button onClick={() => show("block")}>
+                <Ban />
+                Заблокировать
+              </button>
+            )}
+          </div>
+        )}
         {drag && <div className="shade drag">Отпустите файл</div>}
-        {msg && <div className="toast">{msg}</div>}
+        {msg ? (
+          <div className="toast">{msg}</div>
+        ) : (
+          seedOffer &&
+          !modal && (
+            <div className="toast line">
+              <span>Скачано · {seedOffer.name.slice(0, 35)}</span>
+              <button
+                onClick={() => {
+                  invoke("library_action", {
+                    id: seedOffer.id,
+                    action: "seed",
+                    seed: true,
+                  }).catch((e) => say(String(e)));
+                  offerSeed(undefined);
+                }}
+              >
+                Стать источником
+              </button>
+              <button title="Не раздавать" onClick={() => offerSeed(undefined)}>
+                <X />
+              </button>
+            </div>
+          )
+        )}
       </div>
     </Pictures.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  getCurrentWindow().label === "mini" ? <Mini /> : <App />,
+);

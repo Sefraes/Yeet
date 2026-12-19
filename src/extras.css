@@ -1,0 +1,365 @@
+.app .toast.line {
+  pointer-events: auto;
+}
+.app .wallpaper {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -2;
+  background: var(--wall) center/cover;
+  opacity: 0.24;
+  filter: blur(var(--blur, 0px));
+}
+.app[style*="--effects"]::before {
+  opacity: calc(var(--effects) * 0.45);
+}
+.app[style*="--effects"] > .ribbons {
+  opacity: var(--effects);
+}
+.sound label,
+.portrait {
+  cursor: pointer;
+}
+.sound {
+  margin: 10px 0;
+}
+.app input[type="range"] {
+  accent-color: var(--lime);
+  padding: 0;
+  width: 45%;
+}
+.app .tabs {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.app .tabs button,
+.app .sound button,
+.app .transfer-card button {
+  min-width: 0;
+  padding: 7px 10px;
+  height: auto;
+  font-size: 12px;
+  margin: 0;
+}
+.app .tabs .chosen {
+  background: var(--tint);
+  color: var(--lime);
+}
+.app .sound {
+  gap: 10px;
+  font-size: 13px;
+}
+.sound select,
+.meta {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.app .friend-menu {
+  position: fixed;
+  z-index: 51;
+  display: grid;
+  min-width: 232px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 17px;
+  padding: 6px;
+  box-shadow: 0 12px 45px #0004;
+}
+.friend-menu button {
+  display: flex;
+  justify-content: start;
+  gap: 12px;
+  background: none;
+  border: none;
+  height: 43px;
+}
+.friend-menu button:hover {
+  background: var(--layer);
+  color: var(--lime);
+}
+.transfer-card img,
+.transfer-card video,
+.transfer-card audio {
+  display: block;
+  max-height: 160px;
+  max-width: 100%;
+  margin: 7px auto;
+  border-radius: 9px;
+}
+.transfer-card pre {
+  max-height: 120px;
+  overflow: auto;
+  user-select: text;
+}
+.transfer-card small {
+  margin: 5px 0;
+}
+.transfer-card b,
+.mini-window b,
+.disk small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.app .disk > div {
+  min-width: 0;
+  flex: 1;
+}
+.app .disk button {
+  padding: 8px 10px;
+  flex: none;
+}
+.app .update p {
+  max-height: 42vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.app header button.update-pill {
+  width: auto;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--lime);
+}
+.app.mini-window {
+  display: flex;
+  flex-direction: column;
+  padding: 17px;
+  gap: 10px;
+  overflow: auto;
+  width: 100vw;
+  height: 100vh;
+  min-height: 0;
+  min-width: 0;
+}
+.mini-window > .line > div svg {
+  display: block;
+  width: 143px;
+  height: 32px;
+}
+.mini-window button {
+  padding: 5px 8px;
+  min-height: 26px;
+}
+.app.mini-window .transfer-card {
+  width: 100%;
+  flex: none;
+  margin: 0;
+}
+.app .mini-window progress,
+.app progress {
+  accent-color: var(--lime);
+  width: 100%;
+}
+.app .dialog.publication p,
+.app .dialog.publish p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.app .dialog.publication h2 {
+  overflow-wrap: anywhere;
+}
+
+.ranks {
+  max-height: min(38vh, 330px);
+  overflow: auto;
+  margin-block: 12px;
+}
+.rank {
+  display: grid;
+  grid-template-columns: 26px 32px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.rank .avatar {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+  object-fit: cover;
+}
+.rank > span:not(.avatar) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rank strong {
+  font-variant-numeric: tabular-nums;
+}
+.rank.self {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--lime);
+}
+.rank b {
+  color: var(--muted);
+  text-align: center;
+  line-height: 26px;
+  border-radius: 9px;
+}
+.rank:nth-child(-n + 3) b {
+  background: #ffcf64;
+  color: #201a11;
+}
+.rank:nth-child(2) b {
+  background: #c9d4e4;
+}
+.rank:nth-child(3) b {
+  background: #e8a77d;
+}
+button.participation {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 0;
+}
+.participation i {
+  width: 36px;
+  border-radius: 16px;
+  background: var(--muted);
+  padding: 3px;
+}
+.participation i:after {
+  content: "";
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--base);
+}
+.participation[aria-checked="true"] i {
+  background: var(--lime);
+}
+.participation[aria-checked="true"] i:after {
+  margin-left: auto;
+}
+
+.app .dialog.publication {
+  width: min(580px, 90vw);
+}
+.filetree {
+  max-height: 30vh;
+  overflow: auto;
+  background: var(--base);
+  border-radius: 14px;
+  padding: 5px;
+}
+.filetree > div {
+  display: flex;
+  align-items: center;
+}
+.app .filetree button {
+  padding: 5px;
+  min-height: 30px;
+  background: transparent;
+  gap: 7px;
+  display: flex;
+  align-items: center;
+}
+.app .filetree button:hover {
+  background: var(--panel);
+}
+.filetree button[role] {
+  min-width: 0;
+  flex: 1;
+}
+.filetree > div > i {
+  width: 26px;
+}
+.filetree button i {
+  border: 1px solid var(--muted);
+  height: 18px;
+  width: 18px;
+  border-radius: 5px;
+  flex: none;
+}
+.filetree button[aria-checked="true"] i {
+  background: var(--lime);
+  color: var(--button-text);
+  border-color: transparent;
+}
+.filetree svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.filetree span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+.filetree small {
+  white-space: nowrap;
+}
+
+.remote {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.remote strong {
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.remote pre {
+  user-select: text;
+  max-height: 30vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.remote video,
+.remote img,
+.remote audio {
+  max-height: 35vh;
+  object-fit: contain;
+  width: 100%;
+  border-radius: 12px;
+}
+
+.app button.friend-event {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  margin-top: 5px;
+  font-size: 13px;
+}
+.friend-event span,
+.friend-event small {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.friend-event svg {
+  color: var(--lime);
+}
+
+.app .rating .tabs + .tabs {
+  margin-top: 7px;
+}
+.app .publication button.primary,
+.app .publication > button:not(.close) {
+  margin-top: 9px;
+}
+.app .filetree small {
+  margin: 0;
+}
+.app .remote audio {
+  color-scheme: dark;
+}
+.app[data-theme="white"] .remote audio {
+  color-scheme: light;
+}

@@ -1,9 +1,12 @@
 {
   "name": "yeet",
-  "version": "0.7.0",
-  "description": "Десктопное приложение для передачи файлов между двумя друзьями через интернет без регистрации.",
+  "version": "0.9.4",
+  "description": "Прямой обмен файлами, общий диск и чаты с друзьями в YEET.",
   "scripts": {
+    "installer": "vite build installer && cargo build --locked --release --manifest-path installer/src-tauri/Cargo.toml",
     "dev": "vite",
+    "test:accounts": "node tests/accounts.mjs",
+    "test:ui": "npm run build && node tests/ui.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"
   },
@@ -27,9 +30,11 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@tauri-apps/cli": "^2.13.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "playwright-core": "^1.66.0",
     "prettier": "^3.10.3",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"

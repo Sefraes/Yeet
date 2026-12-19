@@ -570,13 +570,6 @@ details code {
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 14px;
 }
-.conversation:has(.error) {
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-}
-.conversation .line:first-child {
-  border-bottom: 1px solid #303238;
-  padding-bottom: 16px;
-}
 .conversation h2 {
   overflow-wrap: anywhere;
   font-size: 22px;

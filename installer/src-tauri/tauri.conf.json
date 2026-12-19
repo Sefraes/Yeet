@@ -1,0 +1,43 @@
+{
+  "productName": "YEET Installer",
+  "version": "1.0.0",
+  "identifier": "io.github.sefraes.yeet-installer",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "YEET Installer",
+        "width": 520,
+        "height": 420,
+        "resizable": false,
+        "decorations": false,
+        "backgroundColor": "#101115"
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "setup",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:default",
+            "core:window:allow-close",
+            "core:window:allow-start-dragging"
+          ]
+        }
+      ],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../src-tauri/icons/icon.ico",
+      "../../src-tauri/icons/128x128.png"
+    ]
+  }
+}

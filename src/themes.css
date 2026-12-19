@@ -767,3 +767,85 @@ select option {
     font-size: 13px;
   }
 }
+.choice {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  margin: 4px 0 10px;
+  overflow-wrap: anywhere;
+}
+.choice input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--lime);
+}
+.disk progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  accent-color: var(--lime);
+}
+.activity {
+  text-align: left;
+}
+.location,
+.disk small {
+  overflow-wrap: anywhere;
+}
+.disk button {
+  flex-shrink: 0;
+}
+
+.row:is(.disk, .activity) .file {
+  display: grid;
+  place-items: center;
+}
+.auth label,
+.people-search,
+.person {
+  font-size: 14px;
+  color: var(--muted);
+}
+.auth label {
+  display: block;
+}
+.people-search input {
+  margin: 0;
+}
+.people-search {
+  margin: 4px 0 16px;
+}
+.person {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.person b {
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.person > div:first-child,
+.person.line > b,
+.queue .line > div {
+  flex: 1;
+}
+.person button {
+  font-size: 13px;
+  padding: 8px 11px;
+}
+.app aside .requests {
+  padding: 2px 8px;
+  min-height: 22px;
+  border-radius: 20px;
+  background: var(--tint);
+  color: var(--lime);
+}
+.queue small {
+  white-space: normal;
+}
+.conversation h2 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

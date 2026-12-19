@@ -1,0 +1,73 @@
+name: Prepare signed YEET packages
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundle: app
+    runs-on: ${{ matrix.os }}
+    environment: yeet-signing
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup target add ${{ matrix.target }}
+      - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --target ${{ matrix.target }} --lib
+      - name: Build signed update
+        env:
+          YEET_SUPABASE_REF: zefhcqinjmcpshyqpxjb
+          YEET_SUPABASE_KEY: ${{ vars.YEET_SUPABASE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
+      - name: Build Windows web installer
+        if: runner.os == 'Windows'
+        run: |
+          npm run installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item installer/src-tauri/target/release/yeet-installer.exe src-tauri/target/YEET-Installer.exe
+      - name: Sign web installer
+        if: runner.os == 'Windows'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri signer sign --app-version 1.0.0 src-tauri/target/YEET-Installer.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/YEET-Installer.exe*
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe*
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz*
+  manifest:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          path: target/release-assets
+          pattern: signed-*
+          merge-multiple: true
+      - run: node scripts/manifest.mjs target/release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: target/release-assets/ready/*
