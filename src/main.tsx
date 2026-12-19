@@ -15,6 +15,7 @@ import {
   Info,
   Monitor,
   LockKeyhole,
+  Clock,
   CheckCheck,
   Link2,
   Send,
@@ -33,8 +34,9 @@ import {
 import { Accounts, guest, devices, type Account } from "./Accounts";
 import { listen } from "@tauri-apps/api/event";
 import { Kind, unit } from "./FileInfo";
-import {FriendsFeed,useFeed} from "./FriendsFeed";
-import { Contents } from "./Contents";
+import { FriendsFeed, useFeed } from "./FriendsFeed";
+import { Contents, Player, Preview, type Track } from "./Contents";
+import { Games } from "./Games";
 import { Disk, Publish, type LibraryItem } from "./Library";
 import { createRoot } from "react-dom/client";
 import {
@@ -54,7 +56,7 @@ import {
   HardDrive,
   Gamepad2,
   ArrowRightLeft,
-  ArrowDownToLine,
+  Pin,
   History,
   Settings,
   Plus,
@@ -84,6 +86,7 @@ import "./style.css";
 import "./themes.css";
 import "./extras.css";
 import "./quality.css";
+import "./library.css";
 import { useAppearance, Ribbons, Flight } from "./Appearance";
 const windows = /Win/.test(navigator.platform);
 if (windows) {
@@ -135,6 +138,7 @@ export type View = {
     participate: boolean;
     stats: { day: string; sent: number; received: number; username: string }[];
   };
+  chat_revision?: number;
   received_message?: number;
   upload_rate?: number;
   updating_blocked?: boolean;
@@ -223,7 +227,16 @@ function Portrait({ id, refresh }: { id: string; refresh: () => void }) {
   );
 }
 const Pictures = createContext<Record<string, string>>({});
-type Message = { key: number; mine: boolean; time: number; text: string };
+type Message = {
+  key: number;
+  read?: boolean;
+  receipt?: boolean;
+  unconfirmed?: boolean;
+  peer: string;
+  mine: boolean;
+  time: number;
+  text: string;
+};
 const stamp = (time: number) =>
   new Date(time * 1000).toLocaleTimeString("ru", {
     hour: "2-digit",
@@ -299,7 +312,49 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
     return () => {
       live = false;
     };
-  }, [id, version]);
+  }, [id, version, v.chat_revision]);
+  const [pending, waiting] = useState(0);
+  const receipts = useRef(new Set<string>());
+  useEffect(() => {
+    const boxEl = box.current!;
+    const seen = new Set<Element>();
+    function send() {
+      if (document.hidden || !document.hasFocus() || boxEl.closest("[inert]"))
+        return;
+      const batch = new Map<string, number[]>();
+      for (const node of seen) {
+        const { peer, receipt } = (node as HTMLElement).dataset;
+        if (!peer || !receipt || receipts.current.has(peer)) continue;
+        if (!batch.has(peer)) batch.set(peer, []);
+        batch.get(peer)!.push(Number(receipt));
+      }
+      for (const [peer, keys] of batch) {
+        receipts.current.add(peer);
+        invoke("mark_read", { id: peer, keys })
+          .catch(() => {})
+          .finally(() => receipts.current.delete(peer));
+      }
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const row of entries)
+          if (row.isIntersecting) seen.add(row.target);
+          else seen.delete(row.target);
+        send();
+      },
+      { root: boxEl, threshold: 0.1 },
+    );
+    boxEl
+      .querySelectorAll("[data-receipt]")
+      .forEach((node) => observer.observe(node));
+    window.addEventListener("focus", send);
+    const interval = setInterval(send, 5000);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("focus", send);
+      clearInterval(interval);
+    };
+  }, [rows, online]);
   useLayoutEffect(() => {
     const el = box.current!;
     const resize = new ResizeObserver(() => {
@@ -330,17 +385,39 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
       dateLabel(a.time) === dateLabel(b.time)
     );
   }
-  async function submit() {
-    if (!text.trim() || busy) return;
+  async function submit(retry?: Message) {
+    if ((!retry && !text.trim()) || busy) return;
+    const random = crypto.getRandomValues(new Uint32Array(2));
+    const key =
+      retry?.key ?? ((random[0] & 0xfffff) + 1) * 4294967296 + random[1];
+    const body = retry?.text ?? text.trim();
     setBusy(true);
+    waiting(key);
     fail("");
     try {
-      await invoke("chat", { id, text: text.trim() });
-      sessionStorage.removeItem("draft-" + id);
-      edit("");
+      await invoke("chat", {
+        id: retry?.peer || id,
+        text: body,
+        key,
+        retry: !!retry,
+      });
+      if (!retry) {
+        sessionStorage.removeItem("draft-" + id);
+        edit("");
+      }
     } catch (e) {
+      if (!retry) {
+        const saved = await invoke<Message[]>("messages", { id }).catch(
+          () => [],
+        );
+        if (saved.some((r) => r.key === key && r.mine)) {
+          sessionStorage.removeItem("draft-" + id);
+          edit("");
+        }
+      }
       fail(String(e));
     } finally {
+      waiting(0);
       setBusy(false);
     }
   }
@@ -380,12 +457,13 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
               prev = timeline[i - 1];
             const split =
               time && (!prev || dateLabel(when(prev)) !== dateLabel(time));
-            const grouped = connected(prev, item),
-              last = !connected(item, timeline[i + 1]);
+            const grouped = connected(prev, item);
             return (
               <div
                 key={
-                  "token" in item ? "job-" + item.token : "message-" + item.key
+                  "token" in item
+                    ? "job-" + item.token
+                    : "message-" + item.peer + item.mine + item.key
                 }
                 className={"entry" + (grouped ? " grouped" : "")}
               >
@@ -398,6 +476,12 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
                   <FileCard j={item} />
                 ) : (
                   <div
+                    data-receipt={
+                      !item.mine && item.receipt && !item.read
+                        ? item.key
+                        : undefined
+                    }
+                    data-peer={item.peer}
                     className={"bubble" + (item.mine ? " mine" : "")}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -429,14 +513,29 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
                           part
                         ),
                       )}
-                    {last && (
-                      <small title={item.mine ? "Доставлено" : undefined}>
-                        {stamp(time)}
-                        {item.mine && (
-                          <CheckCheck size={14} aria-label="Доставлено" />
-                        )}
-                      </small>
-                    )}
+                    <small>
+                      {stamp(time)}
+                      {item.mine &&
+                        (item.read ? (
+                          <CheckCheck
+                            className="read"
+                            size={15}
+                            aria-label="Прочитано"
+                          />
+                        ) : pending === item.key ? (
+                          <Clock size={14} aria-label="Отправка" />
+                        ) : item.unconfirmed ? (
+                          <button
+                            disabled={busy}
+                            className="error"
+                            onClick={() => submit(item)}
+                          >
+                            ! Повторить
+                          </button>
+                        ) : (
+                          <Check size={14} aria-label="Доставлено" />
+                        ))}
+                    </small>
                   </div>
                 )}
               </div>
@@ -503,7 +602,7 @@ function Chat({ id, v, attach }: { id: string; v: View; attach: () => void }) {
             className="primary"
             aria-label="Отправить"
             disabled={busy || !text.trim()}
-            onClick={submit}
+            onClick={() => submit()}
           >
             <Send />
           </button>
@@ -797,7 +896,8 @@ function App() {
     const completed = items.find(
       (i) =>
         i.status === "done" &&
-        !i.seed && !i.partial &&
+        !i.seed &&
+        !i.partial &&
         i.available !== false &&
         ["queued", "waiting", "loading"].includes(
           lastJobs.current.get(i.id) || "",
@@ -858,7 +958,7 @@ function App() {
   useEffect(() => {
     filter(requestedSearch.current);
     requestedSearch.current = "";
-    scopeTo("Все");
+    scopeTo(page === "Активность" ? "Все события" : "Все");
   }, [page]);
   useEffect(() => {
     function keys(e: KeyboardEvent) {
@@ -908,7 +1008,7 @@ function App() {
   const queue = v.pending || [];
   const account = v.account || guest;
   const update = useEvents(v, items);
-  const feed=useFeed(account,v.drive,items,say);
+  const feed = useFeed(account, v.drive, items, say);
   const [editing, editItem] = useState<LibraryItem>(),
     [filterId, filterFriend] = useState(""),
     [focus, setFocus] = useState(""),
@@ -1083,9 +1183,20 @@ function App() {
     invoke("tray_preference", { enabled: tray }).catch((e) => say(String(e)));
   }, [tray]);
   const win = getCurrentWindow();
-  const friends = Object.entries(v.contacts).filter(
-    ([id]) => devices(account, id)[0] === id,
-  );
+  const [track, listenTo] = useState<Track>();
+  useEffect(() => {
+    if (track && !items.some((x) => x.id === track.item.id && x.available))
+      listenTo(undefined);
+  }, [items, track]);
+  const pinKey = "pins-" + v.id;
+  const [pins, setPins] = useState<string[]>([]),
+    [ranking, rank] = useState(false);
+  useEffect(() => {
+    setPins((localStorage.getItem(pinKey) || "").split(",").filter(Boolean));
+  }, [pinKey]);
+  const friends = Object.entries(v.contacts)
+    .filter(([id]) => devices(account, id)[0] === id)
+    .sort(([a], [b]) => Number(pins.includes(b)) - Number(pins.includes(a)));
   const isOnline = (id: string) =>
     devices(account, id).some((d) => v.online[d]);
   const profileName = account.name || nick;
@@ -1203,17 +1314,16 @@ function App() {
   };
   const rows = v.history.filter(
     (j) =>
-      page === "Главная" ||
-      ((scope === "Все" ||
+      (scope === "Все" ||
         (scope === "Ошибки"
           ? j.status === "error"
           : scope === "Отправлено"
             ? !j.incoming
             : j.incoming)) &&
-        [j.file, v.contacts[j.peer]]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.trim().toLowerCase())),
+      [j.file, v.contacts[j.peer]]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
   );
   const total = (incoming: boolean) =>
     unit(
@@ -1250,83 +1360,143 @@ function App() {
     show("");
   }
 
-  const add = (
-    <button className="primary" onClick={() => show("add")}>
-      <Plus />
-      Добавить друга
-    </button>
+  const onlineCount = friends.filter(([id]) => isOnline(id)).length;
+  const match = (s: string) =>
+    s.toLowerCase().includes(query.trim().toLowerCase());
+  const searchField = (label: string) => (
+    <label className="searchbox">
+      <Search />
+      <input
+        placeholder={label}
+        value={query}
+        onChange={(e) => filter(e.target.value)}
+      />
+    </label>
   );
+  const chips = (values: string[]) => (
+    <div className="chips">
+      {values.map((s) => (
+        <button
+          key={s}
+          className={s === scope ? "chosen" : ""}
+          onClick={() => scopeTo(s)}
+        >
+          {s}
+        </button>
+      ))}
+    </div>
+  );
+  const [fileMenu, fileActions] = useState<{
+    job: Job;
+    x: number;
+    y: number;
+  }>();
+  useEffect(() => {
+    const off = () => fileActions(undefined);
+    window.addEventListener("click", off);
+    window.addEventListener("blur", off);
+    window.addEventListener("keydown", off);
+    return () => {
+      window.removeEventListener("click", off);
+      window.removeEventListener("blur", off);
+      window.removeEventListener("keydown", off);
+    };
+  }, []);
+  const recentMenu = (e: React.MouseEvent, job: Job) => {
+    context(undefined);
+    e.preventDefault();
+    e.stopPropagation();
+    fileActions({
+      job,
+      x: Math.min(innerWidth - 248, e.clientX),
+      y: Math.min(innerHeight - 155, e.clientY),
+    });
+  };
+  const friendMenu = (e: React.MouseEvent, id: string) => {
+    fileActions(undefined);
+    e.preventDefault();
+    select(id);
+    context({
+      id,
+      x: Math.min(innerWidth - 245, e.clientX),
+      y: Math.max(0, Math.min(innerHeight - 410, e.clientY)),
+    });
+  };
   const drop = (
     <button
       className="drop"
       onClick={() => (friends.length ? pick() : show("add"))}
     >
       <Flight />
-      <b>Перетащите файлы или папку</b>
-      <span>
-        или <em>выберите</em> на компьютере
-      </span>
+      <b>Отправить файлы</b>
+      <span>Перетащите сюда или выберите файлы</span>
     </button>
   );
   return (
     <Pictures.Provider value={v.pictures}>
-      <div className={mac ? "app mac" : "app"} {...props}>
-        <div className="wallpaper" />
-        <Ribbons />
-        <header data-tauri-drag-region>
-          <div data-tauri-drag-region className="grow" />
-          {update?.version && (
-            <button className="update-pill" onClick={() => show("updates")}>
-              <Download size={13} /> {update.version} ·{" "}
-              {update.phase === "ready"
-                ? busyUpdate
-                  ? "после передач"
-                  : "Установить"
-                : update.total
-                  ? Math.round((update.done / update.total) * 100) + "%"
-                  : "Загрузка"}
+      <Player.Provider
+        value={(t) => {
+          show("");
+          listenTo(t);
+        }}
+      >
+        <div className={mac ? "app mac" : "app"} {...props}>
+          <div className="wallpaper" />
+          <Ribbons />
+          <header data-tauri-drag-region>
+            <div data-tauri-drag-region className="grow" />
+            {update?.version && (
+              <button className="update-pill" onClick={() => show("updates")}>
+                <Download size={13} /> {update.version} ·{" "}
+                {update.phase === "ready"
+                  ? busyUpdate
+                    ? "после передач"
+                    : "Установить"
+                  : update.total
+                    ? Math.round((update.done / update.total) * 100) + "%"
+                    : "Загрузка"}
+              </button>
+            )}
+            <button aria-label="Свернуть" onClick={() => win.minimize()}>
+              <Minus />
             </button>
-          )}
-          <button aria-label="Свернуть" onClick={() => win.minimize()}>
-            <Minus />
-          </button>
-          <button aria-label="Развернуть" onClick={() => win.toggleMaximize()}>
-            <Square />
-          </button>
-          <button aria-label="Закрыть Yeet" onClick={() => win.close()}>
-            <X />
-          </button>
-        </header>
-        <aside inert={!!modal}>
-          <div className="brand">
-            <Mark />
-            Yeet
-          </div>
-          {mac && update?.version && (
-            <button onClick={() => show("updates")}>
-              <Download />
-              {update.version} ·{" "}
-              {update.phase === "ready" ? "Обновить" : "Загрузка"}
+            <button
+              aria-label="Развернуть"
+              onClick={() => win.toggleMaximize()}
+            >
+              <Square />
             </button>
-          )}
-          <button
-            className="lookup"
-            onClick={() => {
-              search("");
-              show("search");
-            }}
-          >
-            <Search />
-            Поиск <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
-          </button>
-          {["Главная", "Общий диск", "Игры", "Передачи", "Загрузки"].map(
-            (s, i) => {
+            <button aria-label="Закрыть Yeet" onClick={() => win.close()}>
+              <X />
+            </button>
+          </header>
+          <aside inert={!!modal}>
+            <div className="brand">
+              <Mark />
+              Yeet
+            </div>
+            {mac && update?.version && (
+              <button onClick={() => show("updates")}>
+                <Download />
+                {update.version} ·{" "}
+                {update.phase === "ready" ? "Обновить" : "Загрузка"}
+              </button>
+            )}
+            {[
+              "Главная",
+              "Общий диск",
+              "Активность",
+              "Игры",
+              "Передачи",
+              "Друзья",
+            ].map((s, i) => {
               const Icon = [
                 House,
                 HardDrive,
+                Mailbox,
                 Gamepad2,
                 ArrowRightLeft,
-                ArrowDownToLine,
+                UserRoundPlus,
               ][i];
               return (
                 <button
@@ -1339,340 +1509,432 @@ function App() {
                 >
                   <Icon />
                   {s}
-                  {i === 3 && v.active.length > 0 && (
+                  {i === 4 && v.active.length > 0 && (
                     <span className="mini">{v.active.length}</span>
                   )}
                 </button>
               );
-            },
-          )}
-          <h4>
-            Друзья{" "}
-            {incoming > 0 && (
-              <button className="requests" onClick={() => show("add")}>
-                {incoming}
-              </button>
-            )}
-            <button title="Добавить друга" onClick={() => show("add")}>
-              <Plus />
-            </button>
-          </h4>
-          <div className="friends">
-            {friends.map(([id, n]) => (
-              <button
-                key={id}
-                data-peer={id}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  select(id);
-                  context({
-                    id,
-                    x: Math.min(innerWidth - 245, e.clientX),
-                    y: Math.min(innerHeight - 344, e.clientY),
-                  });
-                }}
-                className={
-                  hover === id
-                    ? "target"
-                    : page === "Чат" && room === id
-                      ? "chosen"
-                      : ""
-                }
-                onClick={() => {
-                  select(id);
-                  enter(id);
-                  go("Чат");
-                }}
-              >
-                <Avatar
-                  id={
-                    devices(account, id).find(
-                      (d) => v.pictures[d] && v.online[d],
-                    ) ||
-                    devices(account, id).find((d) => v.pictures[d]) ||
-                    id
-                  }
-                  name={n}
-                />
-                <b title={n}>{n.split(" · @")[0]}</b>
-                {devices(account, id).some(
-                  (d) =>
-                    v.latest[d] != null &&
-                    String(v.latest[d]) !== localStorage["seen-" + d],
-                ) && (
-                  <span className="unread" title="Новое сообщение">
-                    <Mailbox size={14} />
-                  </span>
-                )}
-                <i
-                  className={isOnline(id) ? "on" : "off"}
-                  title={
-                    isOnline(id)
-                      ? "В сети"
-                      : id in v.online
-                        ? "Недоступен"
-                        : "Проверяем…"
-                  }
-                />
-              </button>
-            ))}
-            {!friends.length && <small>Найдите друга по @username.</small>}
-          </div>
-          <button className="look" onClick={() => show("theme")}>
-            <Palette />
-            Оформление
-          </button>
-          <button
-            className="profile"
-            title="Настройки"
-            onClick={() => show("settings")}
-          >
-            <Avatar name={profileName} id="0" />
-            <b>{profileName}</b>
-            <Settings />
-          </button>
-        </aside>
-        <main inert={!!modal}>
-          {page === "Чат" && v.contacts[room] ? (
-            <Chat
-              key={room}
-              id={room}
-              v={v}
-              attach={() => {
-                select(room);
-                show("send");
-              }}
-            />
-          ) : (
-            <>
-              <div className="title">
-                <h1>{page}</h1>
-                {account.username && page === "Главная" && (
-                  <>
-                  <button aria-label="Активность друзей" title="Активность друзей" onClick={()=>show("feed")}><Mailbox/>{feed.rows.length||""}</button>
-                  <button title="Среди друзей" onClick={() => show("rating")}>
-                    <Trophy />
-                  </button></>
-                )}
-                <div className="line">
-                  <button
-                    className="folder-btn"
-                    onClick={openFolder}
-                    title="Открыть папку загрузок"
-                  >
-                    <FolderOpen />
-                  </button>
-                  <button onClick={() => show("add")}>
-                    <UserRoundPlus />
-                    Добавить друга {incoming > 0 && "· " + incoming}
-                  </button>
-                </div>
-              </div>
-              {account.offline && (
-                <small>
-                  Список друзей не обновляется. Сохранённые контакты доступны.
-                </small>
+            })}
+            <h4>
+              Друзья{" "}
+              {incoming > 0 && (
+                <button className="requests" onClick={() => show("add")}>
+                  {incoming}
+                </button>
               )}
-              {(page === "Общий диск" || page === "Загрузки") && (
-                <>
-                  {filterId && (
-                    <button onClick={() => filterFriend("")}>
-                      {v.contacts[filterId]} <X />
+              <button title="Добавить друга" onClick={() => show("add")}>
+                <Plus />
+              </button>
+            </h4>
+            <div className="friends">
+              {friends.map(([id, n]) => (
+                <button
+                  key={id}
+                  data-peer={id}
+                  onContextMenu={(e) => friendMenu(e, id)}
+                  className={
+                    hover === id
+                      ? "target"
+                      : page === "Чат" && devices(account, id).includes(room)
+                        ? "chosen"
+                        : ""
+                  }
+                  onClick={() => {
+                    select(id);
+                    enter(id);
+                    go("Чат");
+                  }}
+                >
+                  <Avatar
+                    id={
+                      devices(account, id).find(
+                        (d) => v.pictures[d] && v.online[d],
+                      ) ||
+                      devices(account, id).find((d) => v.pictures[d]) ||
+                      id
+                    }
+                    name={n}
+                  />
+                  <b title={n}>{n.split(" · @")[0]}</b>
+                  {pins.includes(id) && <Pin size={14} />}
+                  {devices(account, id).some(
+                    (d) =>
+                      v.latest[d] != null &&
+                      String(v.latest[d]) !== localStorage["seen-" + d],
+                  ) && (
+                    <span className="unread" title="Новое сообщение">
+                      <Mailbox size={14} />
+                    </span>
+                  )}
+                  <i
+                    className={isOnline(id) ? "on" : "off"}
+                    title={
+                      isOnline(id)
+                        ? "В сети"
+                        : id in v.online
+                          ? "Недоступен"
+                          : "Проверяем…"
+                    }
+                  />
+                </button>
+              ))}
+              {!friends.length && <small>Найдите друга по @username.</small>}
+            </div>
+            <button className="look" onClick={() => show("theme")}>
+              <Palette />
+              Оформление
+            </button>
+            <button
+              className="profile"
+              title="Настройки"
+              onClick={() => show("settings")}
+            >
+              <Avatar name={profileName} id="0" />
+              <b>{profileName}</b>
+              <Settings />
+            </button>
+          </aside>
+          <main inert={!!modal}>
+            {page === "Чат" && v.contacts[room] ? (
+              <Chat
+                key={room}
+                id={room}
+                v={v}
+                attach={() => {
+                  select(room);
+                  show("send");
+                }}
+              />
+            ) : (
+              <>
+                <div className="title">
+                  <h1>{page}</h1>
+                  {page === "Главная" && searchField("Поиск файлов…")}
+                  {page === "Друзья" && (
+                    <button onClick={() => show("add")}>
+                      <UserRoundPlus />
+                      Добавить друга {incoming || ""}
                     </button>
                   )}
-                  {v.drive?.unavailable && (
-                    <small>
-                      Не удалось обновить каталог. Доступ к публикациям проверим
-                      при подключении.
-                    </small>
-                  )}
-                  <Disk
-                    inspect={x=>{setFocus(x.id);show("publication")}}
-                    items={
-                      filterId && page === "Общий диск"
-                        ? items.filter((i) =>
-                            devices(account, filterId).includes(i.author),
-                          )
-                        : items
-                    }
-                    link={resolveLink}
-                    edit={(x) => {
-                      editItem(x);
-                      show("publish");
-                    }}
-                    downloads={page === "Загрузки"}
-                    friends={Object.fromEntries(friends)}
-                    publish={() => {
-                      editItem(undefined);
-                      show(
-                        account.username || friends.length ? "publish" : "add",
-                      );
-                    }}
-                    say={say}
-                    folder={v.folder}
-                  />
-                </>
-              )}
-              {page === "Игры" && (
-                <div className="empty">
-                  <Gamepad2 />
-                  Игровая библиотека пока недоступна
-                </div>
-              )}
-              {(page === "Передачи" || page === "Главная") && (
-                <>
                   {page === "Передачи" && (
-                    <>
-                      <div className="line history-tools">
-                        <label className="searchbox">
-                          <Search />
-                          <input
-                            placeholder="Имя файла или друга"
-                            value={query}
-                            onChange={(e) => filter(e.target.value)}
-                          />
-                        </label>
-                        <select
-                          aria-label="Фильтр истории"
-                          value={scope}
-                          onChange={(e) => scopeTo(e.target.value)}
-                        >
-                          {["Все", "Получено", "Отправлено", "Ошибки"].map(
-                            (t) => (
-                              <option key={t}>{t}</option>
-                            ),
-                          )}
-                        </select>
-                      </div>
-                      {page === "Передачи" && (
-                        <small>
-                          За последние {v.history.length} операций · Получено{" "}
-                          {total(true)} · Отправлено {total(false)}
-                        </small>
-                      )}
-                    </>
+                    <button onClick={openFolder}>
+                      <FolderOpen />
+                      Папка загрузок
+                    </button>
                   )}
-                  {!!queue.length && (
-                    <section className="queue">
-                      <b>Очередь · {queue.length}</b>
-                      {queue.map((item, index) => (
-                        <div className="line" key={item.key}>
+                </div>
+                {page === "Друзья" && (
+                  <>
+                    <div className="controls">
+                      {chips(["Все", "В сети", "Не в сети"])}{" "}
+                      {searchField("Поиск друзей…")}
+                    </div>
+                    {friends
+                      .filter(
+                        ([id, n]) =>
+                          match(n) &&
+                          (scope === "Все" ||
+                            isOnline(id) === (scope === "В сети")),
+                      )
+                      .map(([id, n]) => (
+                        <div
+                          key={id}
+                          className="row line buddy"
+                          data-peer={id}
+                          onContextMenu={(e) => friendMenu(e, id)}
+                        >
+                          <Avatar id={id} name={n} />
                           <div>
-                            <b>
-                              {basename(item.path)} → {v.contacts[item.id]}
-                            </b>
+                            <b>{n}</b>
                             <small>
-                              {item.error ||
-                                (isOnline(item.id)
-                                  ? "Подготовка…"
-                                  : "Когда друг будет в сети")}
+                              {isOnline(id) ? "● В сети" : "○ Не в сети"}
                             </small>
                           </div>
-                          {item.error && (
-                            <button
-                              title="Повторить"
-                              onClick={() => changeQueue(item.key, "retry")}
-                            >
-                              <Play />
-                            </button>
-                          )}
-                          {index > 0 && (
-                            <button
-                              title="Переместить в начало"
-                              onClick={() => changeQueue(item.key, "first")}
-                            >
-                              <ArrowUp />
-                            </button>
-                          )}
+                          <button onClick={() => openChat(id)}>
+                            <MessageCircle />
+                            Чат
+                          </button>
                           <button
-                            title="Убрать"
-                            onClick={() => changeQueue(item.key, "cancel")}
+                            title="Действия друга"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              friendMenu(e, id);
+                            }}
                           >
-                            <X />
+                            •••
                           </button>
                         </div>
                       ))}
-                    </section>
-                  )}
-                  {v.error && <p>{v.error}</p>}
-                  {v.active.map((j) => (
-                    <Active
-                      key={j.token}
-                      j={j}
-                      name={v.contacts[j.peer] || short(j.peer)}
-                    />
-                  ))}
-                  {page === "Передачи" && (
-                    <button
-                      className="probe"
-                      onClick={() => show(friends.length ? "send" : "add")}
-                    >
-                      <Plus />
-                      Отправить файл
-                    </button>
-                  )}
-                  {page === "Главная" && (
-                    <>
-                      {!friends.length ? (
-                        <section className="welcome">
-                          <div>
-                            <ShieldCheck />
-                            <h2>С кем делимся?</h2>
-                            <p>
-                              Найдите друга по @username.
-                              <br />
-                              Каждый файл принимаете вручную.
-                            </p>
-                            {add}
-                          </div>
-                          <div className="art">
-                            <Flight />
-                          </div>
-                        </section>
-                      ) : (
-                        drop
-                      )}
-                      <div className="recent">
-                        <h3>Активность</h3>
-                        <button onClick={() => go("Передачи")}>
-                          Вся история <ChevronRight />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                  {(page === "Главная"
-                    ? [
-                        ...rows,
-                        ...items.filter((x) => x.seen > 0 && x.author !== v.id),
-                      ]
-                        .sort(
-                          (a, b) =>
-                            ("seen" in b ? b.seen : b.finished || 0) -
-                            ("seen" in a ? a.seen : a.finished || 0),
-                        )
-                        .slice(0, 5)
-                    : rows
-                  ).map((j) =>
-                    "seen" in j ? (
+                    {!friends.length && (
+                      <small>Найдите друга по @username.</small>
+                    )}
+                  </>
+                )}
+                {page === "Активность" && (
+                  <>
+                    <div className="chips">
                       <button
-                        className="row line activity"
-                        key={j.id}
-                        onClick={() => go("Общий диск")}
+                        className={!ranking ? "chosen" : ""}
+                        onClick={() => rank(false)}
                       >
-                        <span className="file">
-                          {j.folder ? <FolderOpen /> : <Kind file={j.name} />}
-                        </span>
-                        <div>
-                          <b>{j.name}</b>
-                          <small>
-                            {v.contacts[j.author] || short(j.author)} ·
-                            Публикация на общем диске · {unit(j.size)}
-                          </small>
-                        </div>
-                        <ChevronRight />
+                        <Mailbox />
+                        Лента новостей
                       </button>
+                      <button
+                        className={ranking ? "chosen" : ""}
+                        onClick={() => rank(true)}
+                      >
+                        <Trophy />
+                        Рейтинг друзей
+                      </button>
+                    </div>
+                    {ranking ? (
+                      <Leaders v={v} say={say} Avatar={Avatar} />
                     ) : (
-                      <div key={j.token} className="row line">
+                      <>
+                        <div className="controls">
+                          {chips(["Все события", "Публикации", "Друзья"])}
+                          {searchField("Поиск событий…")}
+                        </div>
+                        <FriendsFeed
+                          portrait={(r) => (
+                            <Avatar id={r.device || ""} name={r.name} />
+                          )}
+                          items={items}
+                          feed={{
+                            ...feed,
+                            rows: feed.rows.filter(
+                              (r) =>
+                                match(r.name + " " + (r.title || "")) &&
+                                (scope === "Все" ||
+                                  scope === "Все события" ||
+                                  (r.kind === "friend") ===
+                                    (scope === "Друзья")),
+                            ),
+                          }}
+                          open={(row) => {
+                            if (row.id) resolveLink(shareLink(row.id));
+                            else if (row.device) {
+                              select(row.device);
+                              show("friend");
+                            } else show("add");
+                          }}
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+                {page === "Передачи" && (
+                  <>
+                    <div className="summary">
+                      {[
+                        [
+                          "Активные передачи",
+                          v.active.length +
+                            items.filter((x) => x.status === "loading").length,
+                        ],
+                        ["Получено", total(true)],
+                        ["Отправлено", total(false)],
+                      ].map(([label, val]) => (
+                        <div key={label}>
+                          <small>{label}</small>
+                          <b>{val}</b>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="controls">
+                      {chips(["Все", "Получено", "Отправлено", "Ошибки"])}
+                      {searchField("Поиск файлов…")}
+                    </div>
+                  </>
+                )}
+                {account.offline && (
+                  <small>
+                    Список друзей не обновляется. Сохранённые контакты доступны.
+                  </small>
+                )}
+                {(page === "Общий диск" || page === "Передачи") && (
+                  <>
+                    {filterId && page === "Общий диск" && (
+                      <button onClick={() => filterFriend("")}>
+                        {v.contacts[filterId]} <X />
+                      </button>
+                    )}
+                    {v.drive?.unavailable && (
+                      <small>
+                        Не удалось обновить каталог. Доступ к публикациям
+                        проверим при подключении.
+                      </small>
+                    )}
+                    <Disk
+                      key={page}
+                      inspect={(x) => {
+                        setFocus(x.id);
+                        show("publication");
+                      }}
+                      items={
+                        filterId && page === "Общий диск"
+                          ? items.filter((i) =>
+                              devices(account, filterId).includes(i.author),
+                            )
+                          : page === "Передачи"
+                            ? items.filter(
+                                (i) =>
+                                  scope !== "Отправлено" &&
+                                  (scope !== "Ошибки" ||
+                                    i.status === "error") &&
+                                  match(
+                                    i.name + " " + (v.contacts[i.author] || ""),
+                                  ),
+                              )
+                            : items
+                      }
+                      link={resolveLink}
+                      edit={(x) => {
+                        editItem(x);
+                        show("publish");
+                      }}
+                      downloads={page === "Передачи"}
+                      friends={Object.fromEntries(friends)}
+                      publish={() => {
+                        editItem(undefined);
+                        show(
+                          account.username || friends.length
+                            ? "publish"
+                            : "add",
+                        );
+                      }}
+                      say={say}
+                      folder={v.folder}
+                    />
+                  </>
+                )}
+                {page === "Игры" && (
+                  <Games
+                    items={items}
+                    friends={v.contacts}
+                    signed={!!account.username}
+                    say={say}
+                    transfer={() => go("Передачи")}
+                    edit={(i) => {
+                      editItem(i);
+                      show("publish");
+                    }}
+                  />
+                )}
+                {(page === "Передачи" || page === "Главная") && (
+                  <>
+                    {!!queue.length && (
+                      <section className="queue">
+                        <b>Очередь · {queue.length}</b>
+                        {queue.map((item, index) => (
+                          <div className="line" key={item.key}>
+                            <div>
+                              <b>
+                                {basename(item.path)} → {v.contacts[item.id]}
+                              </b>
+                              <small>
+                                {item.error ||
+                                  (isOnline(item.id)
+                                    ? "Подготовка…"
+                                    : "Когда друг будет в сети")}
+                              </small>
+                            </div>
+                            {item.error && (
+                              <button
+                                title="Повторить"
+                                onClick={() => changeQueue(item.key, "retry")}
+                              >
+                                <Play />
+                              </button>
+                            )}
+                            {index > 0 && (
+                              <button
+                                title="Переместить в начало"
+                                onClick={() => changeQueue(item.key, "first")}
+                              >
+                                <ArrowUp />
+                              </button>
+                            )}
+                            <button
+                              title="Убрать"
+                              onClick={() => changeQueue(item.key, "cancel")}
+                            >
+                              <X />
+                            </button>
+                          </div>
+                        ))}
+                      </section>
+                    )}
+                    {v.error && <p>{v.error}</p>}
+                    {v.active
+                      .filter(
+                        (j) =>
+                          page === "Главная" ||
+                          (scope !== "Ошибки" &&
+                            (scope === "Все" ||
+                              j.incoming === (scope === "Получено")) &&
+                            match(j.file + " " + (v.contacts[j.peer] || ""))),
+                      )
+                      .map((j) => (
+                        <Active
+                          key={j.token}
+                          j={j}
+                          name={v.contacts[j.peer] || short(j.peer)}
+                        />
+                      ))}
+                    {page === "Передачи" && (
+                      <button
+                        className="probe"
+                        onClick={() => show(friends.length ? "send" : "add")}
+                      >
+                        <Plus />
+                        Отправить файл
+                      </button>
+                    )}
+                    {page === "Главная" && (
+                      <>
+                        <small>
+                          {v.active.length
+                            ? "Активных передач: " + v.active.length
+                            : "Нет активных передач"}{" "}
+                          · Друзей в сети: {onlineCount}
+                        </small>
+                        <div className="hero">
+                          {drop}
+                          <button
+                            onClick={() => {
+                              editItem(undefined);
+                              show(
+                                account.username || friends.length
+                                  ? "publish"
+                                  : "add",
+                              );
+                            }}
+                          >
+                            <FolderOpen />
+                            Поделиться папкой
+                          </button>
+                          <button onClick={() => show("add")}>
+                            <UserRoundPlus />
+                            Добавить друга
+                          </button>
+                        </div>
+                        <div className="recent">
+                          <h3>Недавние файлы</h3>
+                          <button onClick={() => go("Передачи")}>
+                            Вся история <ChevronRight />
+                          </button>
+                        </div>
+                        {chips(["Все", "Получено", "Отправлено"])}
+                      </>
+                    )}
+                    {(page === "Главная" ? rows.slice(0, 5) : rows).map((j) => (
+                      <div
+                        key={j.token}
+                        className="row line"
+                        onContextMenu={(e) => recentMenu(e, j)}
+                      >
                         <span className="file">
                           <Kind file={j.file} />
                         </span>
@@ -1703,816 +1965,907 @@ function App() {
                               : "Доставлено"
                             : j.message}
                         </span>
-                        {j.status === "done" && (
-                          <>
-                            <small>{Math.ceil(j.elapsed)} с</small>
-                            {j.incoming && (
-                              <button
-                                title="Открыть папку"
-                                onClick={() =>
-                                  invoke("received_file", {
-                                    token: j.token,
-                                    mode: "folder",
-                                  }).catch((e) => say(String(e)))
-                                }
-                              >
-                                <FolderOpen />
-                              </button>
-                            )}
-                            <Check />
-                          </>
-                        )}
+                        <button
+                          title="Действия с файлом"
+                          onClick={(e) => recentMenu(e, j)}
+                        >
+                          •••
+                        </button>
                       </div>
-                    ),
-                  )}
-                  {!rows.length &&
-                    (page !== "Главная" ||
-                      !items.some((x) => x.seen > 0 && x.author !== v.id)) && (
-                      <div className="empty">
-                        <History />
-                        {v.history.length
-                          ? "Нет подходящих передач"
-                          : "Здесь появятся завершённые передачи"}
-                      </div>
-                    )}
+                    ))}
+                    {!rows.length &&
+                      !(
+                        page === "Передачи" &&
+                        items.some((i) => i.status && i.status !== "shared")
+                      ) && (
+                        <div className="empty">
+                          <History />
+                          {v.history.length
+                            ? "Нет подходящих передач"
+                            : "Здесь появятся завершённые передачи"}
+                        </div>
+                      )}
 
-                  {page === "Главная" && (
-                    <footer>
-                      <span>
-                        <ShieldCheck />
-                        Шифрование
-                      </span>
-                      <span title="Объём за последние 50 операций">
-                        <ArrowDownLeft />
-                        {total(true)} <ArrowUpRight />
-                        {total(false)}
-                      </span>
-                      <span title="Доступные друзья">
-                        <i />
-                        {friends.filter(([id]) => isOnline(id)).length} в сети
-                      </span>
-                    </footer>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </main>
-        {modal && (
-          <div
-            className="shade"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) show("");
-            }}
-          >
+                    {page === "Главная" && (
+                      <footer>
+                        <span>
+                          <ShieldCheck />
+                          Шифрование
+                        </span>
+                        <span title="Объём за последние 50 операций">
+                          <ArrowDownLeft />
+                          {total(true)} <ArrowUpRight />
+                          {total(false)}
+                        </span>
+                        <span title="Доступные друзья">
+                          <i />
+                          {friends.filter(([id]) => isOnline(id)).length} в сети
+                        </span>
+                      </footer>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </main>
+          {track && (
             <section
-              className={"dialog " + (category ? "preferences" : modal)}
-              aria-label={category ? "Настройки" : undefined}
-              role="dialog"
-              aria-modal="true"
-              onKeyDown={(e) => {
-                if (e.key === "Tab") {
-                  const entries = Array.from(
-                    e.currentTarget.querySelectorAll<HTMLElement>(
-                      "button:not(:disabled),input:not(:disabled),select,textarea,summary,[tabindex='0']",
-                    ),
-                  ).filter((x) => x.getClientRects().length);
-                  const last = entries.at(-1);
-                  if (e.shiftKey && document.activeElement === entries[0]) {
-                    e.preventDefault();
-                    last?.focus();
-                  }
-                  if (!e.shiftKey && document.activeElement === last) {
-                    e.preventDefault();
-                    entries[0]?.focus();
-                  }
-                }
-                if (e.key === "Escape") show("");
+              className="player"
+              key={track.item.id + ":" + track.entry.index}
+            >
+              <Preview {...track} player close={() => listenTo(undefined)} />
+            </section>
+          )}
+          {modal && (
+            <div
+              className="shade"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) show("");
               }}
             >
-              <button
-                autoFocus={!category}
-                aria-label="Закрыть"
-                className="close"
-                onClick={() => show("")}
+              <section
+                className={"dialog " + (category ? "preferences" : modal)}
+                aria-label={category ? "Настройки" : undefined}
+                role="dialog"
+                aria-modal="true"
+                onKeyDown={(e) => {
+                  if (e.key === "Tab") {
+                    const entries = Array.from(
+                      e.currentTarget.querySelectorAll<HTMLElement>(
+                        "button:not(:disabled),input:not(:disabled),select,textarea,summary,[tabindex='0']",
+                      ),
+                    ).filter((x) => x.getClientRects().length);
+                    const last = entries.at(-1);
+                    if (e.shiftKey && document.activeElement === entries[0]) {
+                      e.preventDefault();
+                      last?.focus();
+                    }
+                    if (!e.shiftKey && document.activeElement === last) {
+                      e.preventDefault();
+                      entries[0]?.focus();
+                    }
+                  }
+                  if (e.key === "Escape") show("");
+                }}
               >
-                <X />
-              </button>
-              {category ? (
-                <>
-                  <nav className="settings-nav">
-                    <h2>Настройки</h2>
-                    {preferences.map(([key, label, Icon]) => (
-                      <button
-                        key={key}
-                        aria-current={key === modal ? "page" : undefined}
-                        onClick={() => show(key)}
-                      >
-                        <Icon />
-                        {label}
-                      </button>
-                    ))}
-                  </nav>
-                  <div className="settings-body" key={modal}>
-                    <h2>{category[1]}</h2>
-                    {modal === "settings" ? (
-                      <>
-                        <p>Поведение окна</p>
-                        <label className="line choice">
-                          <input
-                            type="checkbox"
-                            checked={tray}
-                            onChange={(e) => {
-                              setTray(e.target.checked);
-                              localStorage.tray = e.target.checked ? "1" : "0";
-                            }}
-                          />
-                          При закрытии сворачивать в трей
-                        </label>
-
-                        <small>
-                          В трее YEET продолжит принимать сообщения и передавать
-                          файлы.
-                        </small>
-                        <p>Быстрые действия</p>
-                        <div className="shortcuts">
-                          {[
-                            ["Поиск", "K"],
-                            ["Настройки", ","],
-                            ["Вставить файл в чат", "V"],
-                          ].map(([n, k]) => (
-                            <div key={n}>
-                              {n}
-                              <kbd>
-                                {mac ? "⌘" : "Ctrl"} + {k}
-                              </kbd>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    ) : modal === "identity" ? (
-                      <>
-                        <div className="line">
-                          <Avatar id="0" name={nick} />
-                          {portrait("0")}
-                          {v.pictures["0"] && (
-                            <button
-                              title="Убрать аватар"
-                              onClick={() =>
-                                invoke("change_avatar", { data: "" }).catch(
-                                  (e) => say(String(e)),
-                                )
-                              }
-                            >
-                              <Trash2 />
-                            </button>
-                          )}
-                        </div>
-                        <small>Фото увидят взаимно добавленные друзья.</small>
-                        {!account.signed && (
-                          <>
-                            <p>Локальное имя</p>
-                            <input
-                              maxLength={24}
-                              defaultValue={nick}
-                              onChange={(e) => {
-                                rename(
-                                  (localStorage.nick =
-                                    e.target.value.trim() || "Мой профиль"),
-                                );
-                              }}
-                            />
-                          </>
-                        )}
-
-                        <Accounts
-                          user={account}
-                          settings
-                          close={() => show("")}
-                          legacy={() => show("legacy")}
-                        />
-                      </>
-                    ) : modal === "limits" ? (
-                      <>
-                        <p>Полученные файлы</p>
-                        <code>{v.folder}</code>
-                        <div className="line" style={{ margin: "12px 0" }}>
-                          <button
-                            className="primary"
-                            disabled={choosing}
-                            onClick={() => downloads()}
-                          >
-                            <FolderOpen />
-                            Выбрать папку
-                          </button>
-                          <button
-                            disabled={choosing}
-                            onClick={() => downloads(true)}
-                          >
-                            По умолчанию
-                          </button>
-                        </div>
-                        <small>
-                          Только для новых передач. Для докачки выберите прежнюю
-                          папку.
-                        </small>
-                        <p>Лимит загрузки, МБ/с · 0 без ограничений</p>
-                        <input
-                          type="number"
-                          min={0}
-                          max={10000}
-                          value={downloadLimit || ""}
-                          placeholder="Без ограничений"
-                          onChange={(e) =>
-                            setDownloadLimit(
-                              Math.min(
-                                10000,
-                                Math.max(
-                                  0,
-                                  Math.floor(Number(e.target.value) || 0),
-                                ),
-                              ),
-                            )
-                          }
-                        />
-                        <p>Лимит отдачи, МБ/с · 0 без ограничений</p>
-                        <input
-                          type="number"
-                          min={0}
-                          max={10000}
-                          value={limit || ""}
-                          placeholder="Без ограничений"
-                          onChange={(e) =>
-                            setLimit(
-                              Math.min(
-                                10000,
-                                Math.max(
-                                  0,
-                                  Math.floor(Number(e.target.value) || 0),
-                                ),
-                              ),
-                            )
-                          }
-                        />
-                      </>
-                    ) : modal === "theme" ? (
-                      picker
-                    ) : modal === "sounds" ? (
-                      <Sounds say={say} />
-                    ) : modal === "privacy" ? (
-                      <>
-                        <p>Разрешения друзей</p>
-                        <small>
-                          Выберите друга, чтобы изменить доступ к файлам и
-                          сообщениям.
-                        </small>
-                        {friends.map(([friend, n]) => (
-                          <button
-                            className="setting-row"
-                            key={friend}
-                            onClick={() => {
-                              select(friend);
-                              show("friend");
-                            }}
-                          >
-                            <Avatar id={friend} name={n} />
-                            {n}
-                            <ChevronRight />
-                          </button>
-                        ))}
-                        {!friends.length && (
-                          <small>Пока нет добавленных друзей</small>
-                        )}
-                        {account.signed && (
-                          <>
-                            <p>Статистика</p>
-                            <label className="line choice">
-                              <input
-                                type="checkbox"
-                                checked={!!v.drive?.participate}
-                                onChange={(e) =>
-                                  invoke("drive", {
-                                    op: "participate",
-                                    data: { enabled: e.target.checked },
-                                  }).catch((e) => say(String(e)))
-                                }
-                              />
-                              Участвовать в рейтинге друзей
-                            </label>
-                            <small>
-                              Друзья увидят объёмы завершённых передач без
-                              названий файлов.
-                            </small>
-                          </>
-                        )}
-                      </>
-                    ) : modal === "system" ? (
-                      <>
-                        <NetworkStatus v={v} say={say} />
-                        <p>Интеграция с системой</p>
-                        {windows && (
+                <button
+                  autoFocus={!category}
+                  aria-label="Закрыть"
+                  className="close"
+                  onClick={() => show("")}
+                >
+                  <X />
+                </button>
+                {category ? (
+                  <>
+                    <nav className="settings-nav">
+                      <h2>Настройки</h2>
+                      {preferences.map(([key, label, Icon]) => (
+                        <button
+                          key={key}
+                          aria-current={key === modal ? "page" : undefined}
+                          onClick={() => show(key)}
+                        >
+                          <Icon />
+                          {label}
+                        </button>
+                      ))}
+                    </nav>
+                    <div className="settings-body" key={modal}>
+                      <h2>{category[1]}</h2>
+                      {modal === "settings" ? (
+                        <>
+                          <p>Поведение окна</p>
                           <label className="line choice">
                             <input
                               type="checkbox"
-                              checked={explorer}
-                              onChange={(e) =>
-                                invoke<boolean>("explorer_menu", {
-                                  enabled: e.target.checked,
-                                })
-                                  .then(setExplorer)
-                                  .catch((e) => say(String(e)))
-                              }
+                              checked={tray}
+                              onChange={(e) => {
+                                setTray(e.target.checked);
+                                localStorage.tray = e.target.checked
+                                  ? "1"
+                                  : "0";
+                              }}
                             />
-                            «Отправить через YEET» в Проводнике
+                            При закрытии сворачивать в трей
                           </label>
-                        )}
-                        {windows && (
-                          <>
-                            <button
-                              className="probe"
-                              onClick={() =>
-                                invoke("firewall_settings").catch((e) =>
-                                  say(String(e)),
-                                )
-                              }
-                            >
-                              <ShieldCheck />
-                              Разрешения брандмауэра Windows
-                            </button>
-                            <small>
-                              Если Windows не показала запрос, проверьте доступ
-                              Yeet для вашей частной сети.
-                            </small>
-                          </>
-                        )}
 
-                        <p>Ссылки YEET</p>
-                        <small>
-                          Ссылки yeet:// открываются установленным приложением.
-                          Если переход не сработал, вставьте ссылку в поиск на
-                          общем диске.
-                        </small>
-                      </>
-                    ) : (
-                      <>
-                        <div className="about-brand">
-                          <Mark />
-                          <div>
-                            <strong>YEET</strong>
-                            <small>0.9.4</small>
+                          <small>
+                            В трее YEET продолжит принимать сообщения и
+                            передавать файлы.
+                          </small>
+                          <p>Быстрые действия</p>
+                          <div className="shortcuts">
+                            {[
+                              ["Поиск", "K"],
+                              ["Настройки", ","],
+                              ["Вставить файл в чат", "V"],
+                            ].map(([n, k]) => (
+                              <div key={n}>
+                                {n}
+                                <kbd>
+                                  {mac ? "⌘" : "Ctrl"} + {k}
+                                </kbd>
+                              </div>
+                            ))}
                           </div>
-                        </div>
-                        <small>Установленная версия {installedVersion}</small>
-                        <p>Обновления</p>
-                        <UpdateInfo u={update} busy={busyUpdate} say={say} />
-                        <small>
-                          Проверяем при запуске и каждые четыре часа. Установка
-                          только после вашего подтверждения.
-                        </small>
-                      </>
-                    )}
-                  </div>
-                </>
-              ) : modal === "feed" ? (
-                <FriendsFeed feed={feed} open={row=>{
-                  if(row.id)resolveLink(shareLink(row.id))
-                  else if(row.device){select(row.device);show("friend")}
-                  else show("add")
-                }}/>
-              ) : modal === "rating" ? (
-                <Leaders v={v} say={say} Avatar={Avatar} />
-              ) : modal === "link" ? (
-                <>
-                  <h2>Ссылка YEET</h2>
-                  {!account.username ? (
-                    <button onClick={() => show("account")}>
-                      Войти для просмотра
-                    </button>
-                  ) : (
-                    <p>Проверяем доступ…</p>
-                  )}
-                </>
-              ) : modal === "publication" ? (
-                opened ? (
+                        </>
+                      ) : modal === "identity" ? (
+                        <>
+                          <div className="line">
+                            <Avatar id="0" name={nick} />
+                            {portrait("0")}
+                            {v.pictures["0"] && (
+                              <button
+                                title="Убрать аватар"
+                                onClick={() =>
+                                  invoke("change_avatar", { data: "" }).catch(
+                                    (e) => say(String(e)),
+                                  )
+                                }
+                              >
+                                <Trash2 />
+                              </button>
+                            )}
+                          </div>
+                          <small>Фото увидят взаимно добавленные друзья.</small>
+                          {!account.signed && (
+                            <>
+                              <p>Локальное имя</p>
+                              <input
+                                maxLength={24}
+                                defaultValue={nick}
+                                onChange={(e) => {
+                                  rename(
+                                    (localStorage.nick =
+                                      e.target.value.trim() || "Мой профиль"),
+                                  );
+                                }}
+                              />
+                            </>
+                          )}
+
+                          <Accounts
+                            user={account}
+                            settings
+                            close={() => show("")}
+                            legacy={() => show("legacy")}
+                          />
+                        </>
+                      ) : modal === "limits" ? (
+                        <>
+                          <p>Полученные файлы</p>
+                          <code>{v.folder}</code>
+                          <div className="line" style={{ margin: "12px 0" }}>
+                            <button
+                              className="primary"
+                              disabled={choosing}
+                              onClick={() => downloads()}
+                            >
+                              <FolderOpen />
+                              Выбрать папку
+                            </button>
+                            <button
+                              disabled={choosing}
+                              onClick={() => downloads(true)}
+                            >
+                              По умолчанию
+                            </button>
+                          </div>
+                          <small>
+                            Только для новых передач. Для докачки выберите
+                            прежнюю папку.
+                          </small>
+                          <p>Лимит загрузки, МБ/с · 0 без ограничений</p>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000}
+                            value={downloadLimit || ""}
+                            placeholder="Без ограничений"
+                            onChange={(e) =>
+                              setDownloadLimit(
+                                Math.min(
+                                  10000,
+                                  Math.max(
+                                    0,
+                                    Math.floor(Number(e.target.value) || 0),
+                                  ),
+                                ),
+                              )
+                            }
+                          />
+                          <p>Лимит отдачи, МБ/с · 0 без ограничений</p>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000}
+                            value={limit || ""}
+                            placeholder="Без ограничений"
+                            onChange={(e) =>
+                              setLimit(
+                                Math.min(
+                                  10000,
+                                  Math.max(
+                                    0,
+                                    Math.floor(Number(e.target.value) || 0),
+                                  ),
+                                ),
+                              )
+                            }
+                          />
+                        </>
+                      ) : modal === "theme" ? (
+                        picker
+                      ) : modal === "sounds" ? (
+                        <Sounds say={say} />
+                      ) : modal === "privacy" ? (
+                        <>
+                          <p>Разрешения друзей</p>
+                          <small>
+                            Выберите друга, чтобы изменить доступ к файлам и
+                            сообщениям.
+                          </small>
+                          {friends.map(([friend, n]) => (
+                            <button
+                              className="setting-row"
+                              key={friend}
+                              onClick={() => {
+                                select(friend);
+                                show("friend");
+                              }}
+                            >
+                              <Avatar id={friend} name={n} />
+                              {n}
+                              <ChevronRight />
+                            </button>
+                          ))}
+                          {!friends.length && (
+                            <small>Пока нет добавленных друзей</small>
+                          )}
+                          {account.signed && (
+                            <>
+                              <p>Статистика</p>
+                              <label className="line choice">
+                                <input
+                                  type="checkbox"
+                                  checked={!!v.drive?.participate}
+                                  onChange={(e) =>
+                                    invoke("drive", {
+                                      op: "participate",
+                                      data: { enabled: e.target.checked },
+                                    }).catch((e) => say(String(e)))
+                                  }
+                                />
+                                Участвовать в рейтинге друзей
+                              </label>
+                              <small>
+                                Друзья увидят объёмы завершённых передач без
+                                названий файлов.
+                              </small>
+                            </>
+                          )}
+                        </>
+                      ) : modal === "system" ? (
+                        <>
+                          <NetworkStatus v={v} say={say} />
+                          <p>Интеграция с системой</p>
+                          {windows && (
+                            <label className="line choice">
+                              <input
+                                type="checkbox"
+                                checked={explorer}
+                                onChange={(e) =>
+                                  invoke<boolean>("explorer_menu", {
+                                    enabled: e.target.checked,
+                                  })
+                                    .then(setExplorer)
+                                    .catch((e) => say(String(e)))
+                                }
+                              />
+                              «Отправить через YEET» в Проводнике
+                            </label>
+                          )}
+                          {windows && (
+                            <>
+                              <button
+                                className="probe"
+                                onClick={() =>
+                                  invoke("firewall_settings").catch((e) =>
+                                    say(String(e)),
+                                  )
+                                }
+                              >
+                                <ShieldCheck />
+                                Разрешения брандмауэра Windows
+                              </button>
+                              <small>
+                                Если Windows не показала запрос, проверьте
+                                доступ Yeet для вашей частной сети.
+                              </small>
+                            </>
+                          )}
+
+                          <p>Ссылки YEET</p>
+                          <small>
+                            Ссылки yeet:// открываются установленным
+                            приложением. Если переход не сработал, вставьте
+                            ссылку в поиск на общем диске.
+                          </small>
+                        </>
+                      ) : (
+                        <>
+                          <div className="about-brand">
+                            <Mark />
+                            <div>
+                              <strong>YEET</strong>
+                              <small>0.10.0</small>
+                            </div>
+                          </div>
+                          <small>Установленная версия {installedVersion}</small>
+                          <p>Обновления</p>
+                          <UpdateInfo u={update} busy={busyUpdate} say={say} />
+                          <small>
+                            Проверяем при запуске и каждые четыре часа.
+                            Установка только после вашего подтверждения.
+                          </small>
+                        </>
+                      )}
+                    </div>
+                  </>
+                ) : modal === "link" ? (
                   <>
-                    <h2>{opened.name}</h2>
-                    <p>{opened.description}</p>
-                    <small>
-                      {unit(opened.size)} ·{" "}
-                      {v.contacts[opened.author] || "Моя публикация"} ·
-                      Источников в сети: {opened.sources}
-                    </small>
-                    {!opened.owned && opened.status!=="done" && <Contents key={opened.id} item={opened} finish={()=>{show("");go("Загрузки")}}/>}
+                    <h2>Ссылка YEET</h2>
+                    {!account.username ? (
+                      <button onClick={() => show("account")}>
+                        Войти для просмотра
+                      </button>
+                    ) : (
+                      <p>Проверяем доступ…</p>
+                    )}
+                  </>
+                ) : modal === "publication" ? (
+                  opened ? (
+                    <>
+                      <h2>{opened.name}</h2>
+                      <p>{opened.description}</p>
+                      <small>
+                        {unit(opened.size)} ·{" "}
+                        {v.contacts[opened.author] || "Моя публикация"} ·
+                        Источников в сети: {opened.sources}
+                      </small>
+                      {opened.game ? (
+                        <button
+                          className="primary"
+                          onClick={() => {
+                            show("");
+                            go("Игры");
+                          }}
+                        >
+                          <Gamepad2 />
+                          Открыть в играх
+                        </button>
+                      ) : (
+                        <>
+                          {!opened.owned && opened.status !== "done" && (
+                            <Contents
+                              key={opened.id}
+                              item={opened}
+                              finish={() => {
+                                show("");
+                                go("Передачи");
+                              }}
+                            />
+                          )}
+                          <button
+                            className="primary"
+                            onClick={async () => {
+                              try {
+                                if (!opened.status)
+                                  await invoke("library_action", {
+                                    id: opened.id,
+                                    action: "download",
+                                    seed: false,
+                                  });
+                                show("");
+                                go(opened.owned ? "Общий диск" : "Передачи");
+                              } catch (e) {
+                                say(String(e));
+                              }
+                            }}
+                          >
+                            {opened.status
+                              ? "Открыть"
+                              : opened.folder
+                                ? "Всю папку в очередь"
+                                : opened.sources
+                                  ? "Скачать"
+                                  : "В очередь"}
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <p>Публикация недоступна</p>
+                  )
+                ) : modal === "friend" ? (
+                  <>
+                    <Avatar id={peer} name={v.contacts[peer] || ""} />
+                    <h2>{v.contacts[peer]}</h2>
+                    <small>{isOnline(peer) ? "В сети" : "Не в сети"}</small>
+                    {["chat", "files"].map((k) => (
+                      <label className="line" key={k}>
+                        <input
+                          type="checkbox"
+                          checked={
+                            !v.restrictions?.[
+                              person
+                                ? person.public_id
+                                  ? "user:" + person.public_id
+                                  : "@" + person.username
+                                : peer
+                            ]?.includes(k)
+                          }
+                          onChange={(e) =>
+                            invoke("permission", {
+                              id: peer,
+                              kind: k,
+                              allow: e.target.checked,
+                            }).catch((e) => say(String(e)))
+                          }
+                        />
+                        {k === "chat"
+                          ? "Получать сообщения на этом устройстве"
+                          : "Принимать файлы на этом устройстве"}
+                      </label>
+                    ))}
+                    {person && (
+                      <label className="line">
+                        <input
+                          type="checkbox"
+                          checked={!v.drive?.denied?.includes(person.username)}
+                          onChange={(e) =>
+                            invoke("drive", {
+                              op: "permission",
+                              data: {
+                                username: person.username,
+                                allow: e.target.checked,
+                              },
+                            }).catch((e) => say(String(e)))
+                          }
+                        />
+                        Доступ к моим публикациям в каталоге
+                      </label>
+                    )}
                     <button
-                      className="primary"
-                      onClick={async () => {
-                        try {
-                          if (!opened.status)
-                            await invoke("library_action", {
-                              id: opened.id,
-                              action: "download",
-                              seed: false,
-                            });
-                          show("");
-                          go(opened.owned ? "Общий диск" : "Загрузки");
-                        } catch (e) {
-                          say(String(e));
-                        }
+                      onClick={() => {
+                        filterFriend(peer);
+                        go("Общий диск");
+                        show("");
                       }}
                     >
-                      {opened.status
-                        ? "Открыть"
-                        : opened.folder ? "Всю папку в очередь" : opened.sources
-                          ? "Скачать"
-                          : "В очередь"}
+                      Открыть публикации
                     </button>
                   </>
-                ) : (
-                  <p>Публикация недоступна</p>
-                )
-              ) : modal === "friend" ? (
-                <>
-                  <Avatar id={peer} name={v.contacts[peer] || ""} />
-                  <h2>{v.contacts[peer]}</h2>
-                  <small>{isOnline(peer) ? "В сети" : "Не в сети"}</small>
-                  {["chat", "files"].map((k) => (
-                    <label className="line" key={k}>
-                      <input
-                        type="checkbox"
-                        checked={
-                          !v.restrictions?.[
-                            person ? "@" + person.username : peer
-                          ]?.includes(k)
+                ) : modal === "remove" || modal === "block" ? (
+                  <>
+                    <h2>
+                      {modal === "remove"
+                        ? "Удалить из друзей"
+                        : "Заблокировать"}{" "}
+                      {v.contacts[peer]}?
+                    </h2>
+                    <button className="primary" onClick={() => manage(modal)}>
+                      Подтвердить
+                    </button>
+                  </>
+                ) : modal === "publish" ? (
+                  <Publish
+                    account={account}
+                    item={editing}
+                    friends={friends}
+                    say={say}
+                    close={() => show("")}
+                  />
+                ) : modal === "search" ? (
+                  <>
+                    <h2>Быстрый поиск</h2>
+                    <input
+                      ref={(node) => {
+                        if (node && document.activeElement !== node && !find)
+                          node.focus();
+                      }}
+                      placeholder="Друг или файл"
+                      value={find}
+                      onChange={(e) => search(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          if (found.length) openChat(found[0][0]);
+                          else showHistory(find);
                         }
-                        onChange={(e) =>
-                          invoke("permission", {
-                            id: peer,
-                            kind: k,
-                            allow: e.target.checked,
-                          }).catch((e) => say(String(e)))
-                        }
-                      />
-                      {k === "chat"
-                        ? "Получать сообщения на этом устройстве"
-                        : "Принимать файлы на этом устройстве"}
-                    </label>
-                  ))}
-                  {person && (
-                    <label className="line">
-                      <input
-                        type="checkbox"
-                        checked={!v.drive?.denied?.includes(person.username)}
-                        onChange={(e) =>
-                          invoke("drive", {
-                            op: "permission",
-                            data: {
-                              username: person.username,
-                              allow: e.target.checked,
-                            },
-                          }).catch((e) => say(String(e)))
-                        }
-                      />
-                      Доступ к моим публикациям в каталоге
-                    </label>
-                  )}
-                  <button
-                    onClick={() => {
-                      filterFriend(peer);
-                      go("Общий диск");
-                      show("");
+                      }}
+                    />
+                    {found.map(([id, n]) => (
+                      <button
+                        className="result"
+                        key={id}
+                        onClick={() => openChat(id)}
+                      >
+                        <Avatar
+                          id={
+                            devices(account, id).find(
+                              (d) => v.pictures[d] && v.online[d],
+                            ) ||
+                            devices(account, id).find((d) => v.pictures[d]) ||
+                            id
+                          }
+                          name={n}
+                        />
+                        <b title={n}>{n.split(" · @")[0]}</b>
+                        <ChevronRight />
+                      </button>
+                    ))}
+                    {foundFiles.map((j) => (
+                      <button
+                        key={j.token}
+                        className="result"
+                        onClick={() => showHistory(j.file)}
+                      >
+                        <Kind file={j.file} />
+                        <b>{j.file}</b>
+                        <small>{unit(j.size)}</small>
+                      </button>
+                    ))}
+                    <button
+                      className="result"
+                      onClick={() => showHistory(find)}
+                    >
+                      <Files />
+                      Поиск в истории
+                    </button>
+                    <button className="result" onClick={() => show("add")}>
+                      <UserRoundPlus />
+                      Добавить друга
+                    </button>
+                  </>
+                ) : modal === "add" || modal === "account" ? (
+                  <Accounts
+                    key={modal}
+                    user={account}
+                    settings={modal === "account"}
+                    close={() => {
+                      show(paths.length ? "send" : "");
+                    }}
+                    legacy={() => show("legacy")}
+                  />
+                ) : modal === "legacy" ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const d = new FormData(e.currentTarget);
+                      run("contact", {
+                        id: String(d.get("id")).trim(),
+                        name: String(d.get("name")).trim(),
+                      });
                     }}
                   >
-                    Открыть публикации
-                  </button>
-                </>
-              ) : modal === "remove" || modal === "block" ? (
-                <>
-                  <h2>
-                    {modal === "remove" ? "Удалить из друзей" : "Заблокировать"}{" "}
-                    {v.contacts[peer]}?
-                  </h2>
-                  <button className="primary" onClick={() => manage(modal)}>
-                    Подтвердить
-                  </button>
-                </>
-              ) : modal === "publish" ? (
-                <Publish
-                  account={account}
-                  item={editing}
-                  friends={friends}
-                  say={say}
-                  close={() => show("")}
-                />
-              ) : modal === "search" ? (
-                <>
-                  <h2>Быстрый поиск</h2>
-                  <input
-                    ref={(node) => {
-                      if (node && document.activeElement !== node && !find)
-                        node.focus();
-                    }}
-                    placeholder="Друг или файл"
-                    value={find}
-                    onChange={(e) => search(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        if (found.length) openChat(found[0][0]);
-                        else showHistory(find);
-                      }
-                    }}
-                  />
-                  {found.map(([id, n]) => (
-                    <button
-                      className="result"
-                      key={id}
-                      onClick={() => openChat(id)}
-                    >
-                      <Avatar
-                        id={
-                          devices(account, id).find(
-                            (d) => v.pictures[d] && v.online[d],
-                          ) ||
-                          devices(account, id).find((d) => v.pictures[d]) ||
-                          id
-                        }
-                        name={n}
-                      />
-                      <b title={n}>{n.split(" · @")[0]}</b>
-                      <ChevronRight />
-                    </button>
-                  ))}
-                  {foundFiles.map((j) => (
-                    <button
-                      key={j.token}
-                      className="result"
-                      onClick={() => showHistory(j.file)}
-                    >
-                      <Kind file={j.file} />
-                      <b>{j.file}</b>
-                      <small>{unit(j.size)}</small>
-                    </button>
-                  ))}
-                  <button className="result" onClick={() => showHistory(find)}>
-                    <Files />
-                    Поиск в истории
-                  </button>
-                  <button className="result" onClick={() => show("add")}>
-                    <UserRoundPlus />
-                    Добавить друга
-                  </button>
-                </>
-              ) : modal === "add" || modal === "account" ? (
-                <Accounts
-                  key={modal}
-                  user={account}
-                  settings={modal === "account"}
-                  close={() => {
-                    show(paths.length ? "send" : "");
-                  }}
-                  legacy={() => show("legacy")}
-                />
-              ) : modal === "legacy" ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const d = new FormData(e.currentTarget);
-                    run("contact", {
-                      id: String(d.get("id")).trim(),
-                      name: String(d.get("name")).trim(),
-                    });
-                  }}
-                >
-                  <h2>Добавить друга</h2>
-                  <p>Ваш ID устройства</p>
-                  <div className="line">
-                    <code>{v.id || v.error || "Подключение…"}</code>
-                    <button
-                      type="button"
-                      disabled={!v.id}
-                      title="Скопировать ID"
-                      onClick={copy}
-                    >
-                      <Copy />
-                    </button>
-                  </div>
-                  <div className="line codes">
-                    {[v.code, v.lan].map((code, i) => (
+                    <h2>Добавить друга</h2>
+                    <p>Ваш ID устройства</p>
+                    <div className="line">
+                      <code>{v.id || v.error || "Подключение…"}</code>
                       <button
                         type="button"
-                        key={i}
-                        disabled={!code}
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(code);
-                            say("Код скопирован");
-                          } catch {
-                            say("Выделите код вручную");
-                          }
-                        }}
+                        disabled={!v.id}
+                        title="Скопировать ID"
+                        onClick={copy}
                       >
-                        {i ? <Wifi /> : <Copy />}
-                        {i ? "Код Wi-Fi" : "Код связи"}
+                        <Copy />
                       </button>
-                    ))}
-                  </div>
-                  <details>
-                    <summary>Как подключить другое устройство?</summary>
-                    <p>
-                      Обменяйтесь кодами и вставьте код друга вместо ID. Код
-                      Wi-Fi содержит локальный адрес и работает в одной сети.
-                      Для интернета используйте код связи.
-                    </p>
-                    {v.code && <code>{v.code}</code>}
-                    {v.lan && <code>{v.lan}</code>}
-                  </details>
-                  <small>
-                    Сверьте ID и добавьте друг друга на обоих устройствах.
-                  </small>
-                  <input
-                    required
-                    name="name"
-                    maxLength={24}
-                    placeholder="Имя друга"
-                  />
-                  <input
-                    required
-                    name="id"
-                    placeholder="ID или код связи друга"
-                  />
-                  <button className="primary" disabled={!v.id}>
-                    Добавить или обновить
-                  </button>
-                </form>
-              ) : (
-                <>
-                  <h2>Отправить файл</h2>
-                  <select value={peer} onChange={(e) => select(e.target.value)}>
-                    <option value="">Выберите друга</option>
-                    {friends.map(([id, n]) => (
-                      <option key={id} value={id}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                  {peer && (
-                    <>
-                      <div className="line">
-                        <Avatar name={v.contacts[peer] || "?"} id={peer} />
-                        <small>
-                          {isOnline(peer)
-                            ? "В сети"
-                            : "Отправим, когда друг появится в сети"}
-                        </small>
-                      </div>
-                      <details>
-                        <summary>Дополнительно</summary>
+                    </div>
+                    <div className="line codes">
+                      {[v.code, v.lan].map((code, i) => (
                         <button
-                          className="probe"
-                          disabled={test === "Измеряем…"}
-                          onClick={measure}
-                        >
-                          Проверить связь
-                        </button>
-                        {test && <p>{test}</p>}
-                        {account.people.some((p) =>
-                          p.devices.includes(peer),
-                        ) ? (
-                          <button onClick={() => show("add")}>
-                            Управление друзьями
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() =>
-                              run("contact", { id: peer, name: null })
+                          type="button"
+                          key={i}
+                          disabled={!code}
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(code);
+                              say("Код скопирован");
+                            } catch {
+                              say("Выделите код вручную");
                             }
-                          >
-                            <Trash2 />
-                            Удалить друга
-                          </button>
-                        )}
-                      </details>
-                    </>
-                  )}
-                  {!friends.length ? (
-                    add
-                  ) : (
-                    <>
-                      <div className="line">
-                        <button className="pick" onClick={() => pick()}>
-                          Файлы
+                          }}
+                        >
+                          {i ? <Wifi /> : <Copy />}
+                          {i ? "Код Wi-Fi" : "Код связи"}
                         </button>
-                        <button className="pick" onClick={() => pick(true)}>
-                          <FolderOpen />
-                          Папка ZIP
-                        </button>
-                      </div>
-                      {paths.length ? (
-                        <div className="pending">
-                          {paths.map((p) => (
-                            <small key={p} title={p}>
-                              {basename(p)}
-                            </small>
-                          ))}
+                      ))}
+                    </div>
+                    <details>
+                      <summary>Как подключить другое устройство?</summary>
+                      <p>
+                        Обменяйтесь кодами и вставьте код друга вместо ID. Код
+                        Wi-Fi содержит локальный адрес и работает в одной сети.
+                        Для интернета используйте код связи.
+                      </p>
+                      {v.code && <code>{v.code}</code>}
+                      {v.lan && <code>{v.lan}</code>}
+                    </details>
+                    <small>
+                      Сверьте ID и добавьте друг друга на обоих устройствах.
+                    </small>
+                    <input
+                      required
+                      name="name"
+                      maxLength={24}
+                      placeholder="Имя друга"
+                    />
+                    <input
+                      required
+                      name="id"
+                      placeholder="ID или код связи друга"
+                    />
+                    <button className="primary" disabled={!v.id}>
+                      Добавить или обновить
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <h2>Отправить файл</h2>
+                    <select
+                      value={peer}
+                      onChange={(e) => select(e.target.value)}
+                    >
+                      <option value="">Выберите друга</option>
+                      {friends.map(([id, n]) => (
+                        <option key={id} value={id}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                    {peer && (
+                      <>
+                        <div className="line">
+                          <Avatar name={v.contacts[peer] || "?"} id={peer} />
+                          <small>
+                            {isOnline(peer)
+                              ? "В сети"
+                              : "Отправим, когда друг появится в сети"}
+                          </small>
                         </div>
-                      ) : (
-                        <small>
-                          {mac ? "⌘V" : "Ctrl+V"} — вставить скриншот или текст
-                        </small>
-                      )}
-                      <button
-                        className="primary submit"
-                        disabled={!peer || !paths.length || sending}
-                        onClick={send}
-                      >
-                        {sending
-                          ? "Подготовка…"
-                          : peer && !isOnline(peer)
-                            ? "В очередь"
-                            : "Отправить"}
-                        {paths.length > 1 ? " · " + paths.length : ""}
+                        <details>
+                          <summary>Дополнительно</summary>
+                          <button
+                            className="probe"
+                            disabled={test === "Измеряем…"}
+                            onClick={measure}
+                          >
+                            Проверить связь
+                          </button>
+                          {test && <p>{test}</p>}
+                          {account.people.some((p) =>
+                            p.devices.includes(peer),
+                          ) ? (
+                            <button onClick={() => show("add")}>
+                              Управление друзьями
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() =>
+                                run("contact", { id: peer, name: null })
+                              }
+                            >
+                              <Trash2 />
+                              Удалить друга
+                            </button>
+                          )}
+                        </details>
+                      </>
+                    )}
+                    {!friends.length ? (
+                      <button className="primary" onClick={() => show("add")}>
+                        <Plus />
+                        Добавить друга
                       </button>
-                    </>
-                  )}
-                </>
-              )}
-            </section>
-          </div>
-        )}
-        {menu && (
-          <div
-            className="friend-menu"
-            style={{ left: menu.x, top: menu.y }}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            <button
-              onClick={() => {
-                enter(menu.id);
-                go("Чат");
-              }}
+                    ) : (
+                      <>
+                        <div className="line">
+                          <button className="pick" onClick={() => pick()}>
+                            Файлы
+                          </button>
+                          <button className="pick" onClick={() => pick(true)}>
+                            <FolderOpen />
+                            Папка ZIP
+                          </button>
+                        </div>
+                        {paths.length ? (
+                          <div className="pending">
+                            {paths.map((p) => (
+                              <small key={p} title={p}>
+                                {basename(p)}
+                              </small>
+                            ))}
+                          </div>
+                        ) : (
+                          <small>
+                            {mac ? "⌘V" : "Ctrl+V"} — вставить скриншот или
+                            текст
+                          </small>
+                        )}
+                        <button
+                          className="primary submit"
+                          disabled={!peer || !paths.length || sending}
+                          onClick={send}
+                        >
+                          {sending
+                            ? "Подготовка…"
+                            : peer && !isOnline(peer)
+                              ? "В очередь"
+                              : "Отправить"}
+                          {paths.length > 1 ? " · " + paths.length : ""}
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </section>
+            </div>
+          )}
+          {fileMenu && (
+            <div
+              className="friend-menu"
+              style={{ left: fileMenu.x, top: fileMenu.y }}
             >
-              <MessageCircle />
-              Открыть чат
-            </button>
-            <button onClick={() => pick()}>
-              <FileUp />
-              Отправить файл
-            </button>
-            <button
-              onClick={() => {
-                filterFriend(menu.id);
-                go("Общий диск");
-              }}
-            >
-              <HardDrive />
-              Публикации
-            </button>
-            <button onClick={() => show("friend")}>
-              <UserRound />
-              Профиль
-            </button>
-            <button onClick={() => show("friend")}>
-              <Shield />
-              Разрешения
-            </button>
-            <button onClick={() => show("remove")}>
-              <Trash2 />
-              Удалить из друзей
-            </button>
-            {person && (
-              <button onClick={() => show("block")}>
-                <Ban />
-                Заблокировать
+              <button
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(fileMenu.job.file)
+                    .catch(() => say("Не удалось скопировать"))
+                }
+              >
+                <Copy />
+                Скопировать имя
               </button>
-            )}
-          </div>
-        )}
-        {drag && <div className="shade drag">Отпустите файл</div>}
-        {msg ? (
-          <div className="toast">{msg}</div>
-        ) : (
-          seedOffer &&
-          !modal && (
-            <div className="toast line">
-              <span>Скачано · {seedOffer.name.slice(0, 35)}</span>
+              {fileMenu.job.incoming && fileMenu.job.status === "done" && (
+                <button
+                  onClick={() =>
+                    invoke("received_file", {
+                      token: fileMenu.job.token,
+                      mode: "folder",
+                    }).catch((e) => say(String(e)))
+                  }
+                >
+                  <FolderOpen />
+                  Открыть папку
+                </button>
+              )}
+              {v.contacts[fileMenu.job.peer] && (
+                <button
+                  onClick={() =>
+                    openChat(
+                      devices(account, fileMenu.job.peer)[0] ||
+                        fileMenu.job.peer,
+                    )
+                  }
+                >
+                  <MessageCircle />
+                  Открыть чат
+                </button>
+              )}
+            </div>
+          )}
+          {menu && (
+            <div
+              className="friend-menu"
+              style={{ left: menu.x, top: menu.y }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
               <button
                 onClick={() => {
-                  invoke("library_action", {
-                    id: seedOffer.id,
-                    action: "seed",
-                    seed: true,
-                  }).catch((e) => say(String(e)));
-                  offerSeed(undefined);
+                  enter(menu.id);
+                  go("Чат");
                 }}
               >
-                Стать источником
+                <MessageCircle />
+                Открыть чат
               </button>
-              <button title="Не раздавать" onClick={() => offerSeed(undefined)}>
-                <X />
+              <button
+                onClick={() => {
+                  const ids = pins.includes(menu.id)
+                    ? pins.filter((x) => x !== menu.id)
+                    : [menu.id, ...pins];
+                  localStorage.setItem(pinKey, ids.join(","));
+                  setPins(ids);
+                }}
+              >
+                <Pin />
+                {pins.includes(menu.id) ? "Открепить" : "Закрепить"}
               </button>
+              <button onClick={() => pick()}>
+                <FileUp />
+                Отправить файл
+              </button>
+              <button
+                onClick={() => {
+                  filterFriend(menu.id);
+                  go("Общий диск");
+                }}
+              >
+                <HardDrive />
+                Публикации
+              </button>
+              <button onClick={() => show("friend")}>
+                <UserRound />
+                Профиль
+              </button>
+              <button onClick={() => show("friend")}>
+                <Shield />
+                Разрешения
+              </button>
+              <button onClick={() => show("remove")}>
+                <Trash2 />
+                Удалить из друзей
+              </button>
+              {person && (
+                <button onClick={() => show("block")}>
+                  <Ban />
+                  Заблокировать
+                </button>
+              )}
             </div>
-          )
-        )}
-      </div>
+          )}
+          {drag && <div className="shade drag">Отпустите файл</div>}
+          {msg ? (
+            <div className="toast">{msg}</div>
+          ) : (
+            seedOffer &&
+            !modal && (
+              <div className="toast line">
+                <span>Скачано · {seedOffer.name.slice(0, 35)}</span>
+                <button
+                  onClick={() => {
+                    invoke("library_action", {
+                      id: seedOffer.id,
+                      action: "seed",
+                      seed: true,
+                    }).catch((e) => say(String(e)));
+                    offerSeed(undefined);
+                  }}
+                >
+                  Стать источником
+                </button>
+                <button
+                  title="Не раздавать"
+                  onClick={() => offerSeed(undefined)}
+                >
+                  <X />
+                </button>
+              </div>
+            )
+          )}
+        </div>
+      </Player.Provider>
     </Pictures.Provider>
   );
 }

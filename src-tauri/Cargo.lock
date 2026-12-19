@@ -7253,7 +7253,7 @@ dependencies = [
 
 [[package]]
 name = "yeet"
-version = "0.9.4"
+version = "0.10.0"
 dependencies = [
  "bao-tree",
  "base64 0.22.1",

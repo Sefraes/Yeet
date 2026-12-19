@@ -202,9 +202,23 @@ fn messages(state: tauri::State<Arc<App>>, id: String) -> Result<Vec<Message>, S
     state.conversation(&id).map_err(|e| e.to_string())
 }
 #[tauri::command]
-async fn chat(state: tauri::State<'_, Arc<App>>, id: String, text: String) -> Result<(), String> {
+async fn mark_read(
+    state: tauri::State<'_, Arc<App>>,
+    id: String,
+    keys: Vec<u64>,
+) -> Result<(), String> {
+    state.mark_read(id, keys).await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn chat(
+    state: tauri::State<'_, Arc<App>>,
+    id: String,
+    text: String,
+    key: u64,
+    retry: bool,
+) -> Result<(), String> {
     state
-        .chat(id, text)
+        .chat(id, text, key, retry)
         .await
         .map_err(|_| "Не удалось доставить сообщение. Проверьте, что друг в сети.".to_string())
 }
@@ -347,6 +361,30 @@ async fn drive(
         return Err("Неизвестная команда".into());
     }
     state.drive(&op, data).await
+}
+#[tauri::command]
+async fn game_action(
+    state: tauri::State<'_, Arc<App>>,
+    app: tauri::AppHandle,
+    id: String,
+    action: String,
+    path: Option<String>,
+) -> Result<(), String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let core = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        core.game_action(&id, &action, path, |message| {
+            app.dialog()
+                .message(message)
+                .title("YEET · Игры")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancel)
+                .blocking_show()
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn library_action(
@@ -556,6 +594,7 @@ pub fn run() {
             download_selected,
             library_items,
             library_action,
+            game_action,
             firewall_settings,
             snapshot,
             set_folder,
@@ -564,6 +603,7 @@ pub fn run() {
             change_avatar,
             messages,
             chat,
+            mark_read,
             permission,
             contact,
             account,

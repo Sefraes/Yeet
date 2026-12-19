@@ -1,0 +1,22 @@
+name: YEET Auth availability
+on:
+  schedule:
+    - cron: "17 */8 * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Supabase Auth
+        env:
+          PUBLISHABLE: ${{ secrets.YEET_SUPABASE_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PUBLISHABLE" =~ ^sb_publishable_[a-zA-Z0-9_-]+$ ]] || { echo "Configure YEET_SUPABASE_PUBLISHABLE_KEY"; exit 1; }
+          curl --silent --show-error --fail --max-time 20 \
+            -H "apikey: $PUBLISHABLE" \
+            'https://zefhcqinjmcpshyqpxjb.supabase.co/auth/v1/health' |
+            jq -e '.name == "GoTrue" and (.version | type == "string")' > /dev/null

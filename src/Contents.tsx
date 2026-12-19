@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Pause, Play, Volume2 } from "lucide-react";
+import { createContext, useContext, useRef, useEffect, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import {
   Eye,
@@ -162,16 +163,126 @@ export function Contents({
   );
 }
 
-function Preview({
+export type Track = { item: LibraryItem; entry: Entry };
+export const Player = createContext<(t: Track) => void>(() => {});
+export function PublicationPreview({
+  item,
+  close,
+}: {
+  item: LibraryItem;
+  close: () => void;
+}) {
+  const [entries, set] = useState<Entry[]>(),
+    [error, fail] = useState("");
+  useEffect(() => {
+    let live = true;
+    invoke<Entry[]>("publication_files", { id: item.id })
+      .then((list) => {
+        if (live)
+          set(
+            list.filter(
+              (e) =>
+                !e.folder &&
+                /\.(png|jpe?g|gif|webp|mp4|webm|mp3|wav|flac|ogg|m4a|txt|md)$/i.test(
+                  e.path,
+                ),
+            ),
+          );
+      })
+      .catch((e) => {
+        if (live) fail(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [item.id]);
+  return entries?.length ? (
+    <Preview item={item} entry={entries[0]} close={close} />
+  ) : (
+    <small>
+      {error ||
+        (entries ? "Нет поддерживаемых файлов" : "Получаем список файлов…")}
+    </small>
+  );
+}
+function AudioPlayer({
+  events,
+}: {
+  events: React.AudioHTMLAttributes<HTMLAudioElement>;
+}) {
+  const ref = useRef<HTMLAudioElement>(null),
+    [playing, play] = useState(false),
+    [time, seek] = useState(0),
+    [length, duration] = useState(0);
+  const clock = (n: number) =>
+    Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
+  return (
+    <>
+      <audio
+        ref={ref}
+        {...events}
+        controls={false}
+        onPlay={() => play(true)}
+        onPause={() => play(false)}
+        onTimeUpdate={(e) => seek(e.currentTarget.currentTime)}
+        onDurationChange={(e) =>
+          duration(
+            Number.isFinite(e.currentTarget.duration)
+              ? e.currentTarget.duration
+              : 0,
+          )
+        }
+      />
+      <button
+        title={playing ? "Пауза" : "Воспроизвести"}
+        onClick={() => {
+          const a = ref.current!;
+          if (playing) a.pause();
+          else a.play().catch(() => play(false));
+        }}
+      >
+        {playing ? <Pause /> : <Play />}
+      </button>
+      <input
+        aria-label="Позиция"
+        type="range"
+        min={0}
+        step={0.1}
+        max={length}
+        value={time}
+        onChange={(e) => (ref.current!.currentTime = Number(e.target.value))}
+      />
+      <small>
+        {clock(time)} / {clock(length)}
+      </small>
+      <div className="line">
+        <Volume2 />
+        <input
+          aria-label="Громкость"
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          defaultValue={1}
+          onChange={(e) => (ref.current!.volume = Number(e.target.value))}
+        />
+      </div>
+    </>
+  );
+}
+export function Preview({
+  player = false,
   item,
   entry,
   close,
 }: {
+  player?: boolean;
   item: LibraryItem;
   entry: Entry;
   close: () => void;
 }) {
-  const [active, start] = useState(false),
+  const play = useContext(Player);
+  const [active, start] = useState(player),
     [error, fail] = useState(""),
     [text, render] = useState(""),
     [url, source] = useState(""),
@@ -288,7 +399,13 @@ function Preview({
                   : "Для этого формата или размера требуется скачивание."}
           </small>
           {(plain || media || (image && size <= 8388608)) && (
-            <button onClick={() => start(true)}>
+            <button
+              onClick={() =>
+                /^(mp3|wav|flac|ogg|m4a)$/.test(ext)
+                  ? play({ item, entry })
+                  : start(true)
+              }
+            >
               <Eye />
               Открыть превью
             </button>
@@ -307,7 +424,7 @@ function Preview({
             ) : mime.startsWith("video") ? (
               <video {...events} />
             ) : (
-              <audio {...events} />
+              <AudioPlayer events={events} />
             ))}
           <progress max={size || 1} value={done || undefined} />
           <small>

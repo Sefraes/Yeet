@@ -129,7 +129,7 @@ try {
   await page.goto("http://yeet.test/");
   const click = (s) =>
     page.locator("aside button").filter({ hasText: s }).first().click();
-  await page.locator(".activity").first().waitFor();
+  await page.locator(".hero").first().waitFor();
   if(process.env.YEET_NETWORK_ONLY){
     await page.evaluate(()=>{
       Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.report=text}}});
@@ -160,14 +160,34 @@ try {
   for (const name of [
     "Главная",
     "Общий диск",
-    "Загрузки",
+    "Активность",
+    "Друзья",
     "Игры",
     "Передачи",
   ]) {
     await click(name);
     await page.locator("h1", { hasText: name }).waitFor();
   }
+  await click("Друзья");
+  await page.locator(".buddy").filter({hasText:"Вика"}).click({button:"right"});
+  await page.getByText("Закрепить",{exact:true}).click();
+  assert.equal(await page.locator(".friends button").first().getAttribute("data-peer"),"def");
+  await click("Активность");
+  await page.locator(".news").getByText("Превью",{exact:true}).click();
+  await page.getByText("Открыть превью").waitFor();
+  await click("Игры");
+  await page.getByText("Игры друзей",{exact:true}).first().click();
+  await page.getByText("Опубликовать игру",{exact:true}).click();
+  const desc=page.getByPlaceholder("Описание",{exact:true});
+  for (const prop of ["backgroundColor","borderRadius","fontFamily","fontSize","color","padding"]) {
+    assert.equal(await desc.evaluate((e,k)=>getComputedStyle(e)[k],prop),await page.getByPlaceholder("Название",{exact:true}).evaluate((e,k)=>getComputedStyle(e)[k],prop));
+  }
+  await desc.fill("Тест");
+  assert(await page.getByText("Опубликовать для друзей").isDisabled());
   await click("Общий диск");
+  await page.locator(".disk").first().click({button:"right"});
+  await page.locator(".friend-menu").getByText("Скопировать имя").waitFor();
+  await page.keyboard.press("Escape");
   await page.getByText("Выбрать", { exact: true }).first().click();
   await page.getByTitle("nested",{exact:true}).click();
   assert(await page.getByText("Файлов выбрано · 1 · 512 Б").isVisible());
@@ -211,6 +231,8 @@ try {
   }
   await click("Сергей");
   await page.locator(".conversation").waitFor();
+  assert.equal(await page.locator(".friends .chosen").getAttribute("data-peer"),"abc");
+  await page.getByLabel("Доставлено",{exact:true}).first().waitFor();
   await page.evaluate(() =>
     window.events["tauri://drag-drop"]({
       payload: { paths: ["example.txt"], position: { x: 400, y: 310 } },
@@ -287,7 +309,8 @@ try {
   assert.equal(await page.locator(".sound").count(), 8);
   await page.keyboard.press("Escape");
   await click("Главная");
-  await page.getByTitle("Среди друзей").click();
+  await click("Активность");
+  await page.getByText("Рейтинг друзей",{exact:true}).click();
   await page.getByText("Участвовать в рейтинге").waitFor();
   await page.keyboard.press("Escape");
   await click("Общий диск");
@@ -517,7 +540,7 @@ try {
     "PASS grouping, permissions, link consent, updater consent, custom theme",
   );
   console.log(
-    "PASS six themes, accent, five pages, activity, chat, drag and drop, publish dialog, explicit download, event refresh",
+    "PASS six themes, accent, six pages, activity, chat, drag and drop, publish dialog, explicit download, event refresh",
   );
   }
 } finally {

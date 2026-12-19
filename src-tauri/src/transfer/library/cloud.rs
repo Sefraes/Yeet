@@ -156,8 +156,14 @@ impl App {
             path
         };
         let app = self.clone();
+        let game = data
+            .as_object_mut()
+            .and_then(|d| d.remove("game"))
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| "Проверьте карточку игры")?;
         let offer = tokio::task::spawn_blocking(move || {
-            app.create_offer(path, vec![], true)
+            app.make_offer(path, vec![], true, game)
                 .map_err(|e| e.to_string())
         })
         .await

@@ -3,12 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { Check, X, Search, UserRoundPlus, ChevronRight } from "lucide-react";
 
 type Person = {
+  public_id?: string;
   name: string;
   username: string;
   relation: string;
   devices: string[];
 };
 export type Account = {
+  public_id?: string;
+  rename_after?: string;
   configured: boolean;
   signed: boolean;
   offline: boolean;
@@ -53,7 +56,9 @@ export function Accounts({
     wait(true);
     fail("");
     try {
-      const response = await invoke<Person & { verify?: boolean; setup?: boolean }>("account", {
+      const response = await invoke<
+        Person & { verify?: boolean; setup?: boolean }
+      >("account", {
         op,
         form: fields,
       });
@@ -66,7 +71,11 @@ export function Accounts({
         result(response);
         return;
       }
-      if (["discord", "login", "signup", "verify", "profile", "logout"].includes(op)) {
+      if (
+        ["discord", "login", "signup", "verify", "profile", "logout"].includes(
+          op,
+        )
+      ) {
         close();
         return;
       }
@@ -100,6 +109,7 @@ export function Accounts({
         {old}
       </>
     );
+  const next = user.rename_after ? Date.parse(user.rename_after) : 0;
   const setup = user.signed && !user.username;
   if (!user.signed || setup || settings) {
     const profile = user.signed;
@@ -154,10 +164,11 @@ export function Accounts({
             <>
               {(create || profile) && (
                 <>
-                  {(!profile || setup) && (
+                  {(!profile || setup || user.public_id) && (
                     <label>
                       Имя пользователя
                       <input
+                        disabled={!!(profile && !setup && next > Date.now())}
                         value={nick}
                         autoCapitalize="none"
                         spellCheck={false}
@@ -166,6 +177,15 @@ export function Accounts({
                         placeholder="@username"
                         maxLength={25}
                       />
+                      {profile && !setup && (
+                        <small>
+                          {next > Date.now()
+                            ? "Следующая смена доступна " +
+                              new Date(next).toLocaleString("ru-RU")
+                            : "Смена доступна сейчас · один раз в 7 дней"}
+                          . Прежнее имя резервируется на 7 дней.
+                        </small>
+                      )}
                     </label>
                   )}
                   <label>
@@ -224,7 +244,11 @@ export function Accounts({
           </button>
         </form>
         {!profile && !verify && (
-          <button className="probe" disabled={busy} onClick={() => run("discord")}>
+          <button
+            className="probe"
+            disabled={busy}
+            onClick={() => run("discord")}
+          >
             Войти через Discord
           </button>
         )}

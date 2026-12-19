@@ -1,6 +1,6 @@
 {
   "name": "yeet",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "description": "Прямой обмен файлами, общий диск и чаты с друзьями в YEET.",
   "scripts": {
     "installer": "vite build installer && cargo build --locked --release --manifest-path installer/src-tauri/Cargo.toml",

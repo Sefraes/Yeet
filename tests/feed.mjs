@@ -76,3 +76,14 @@ assert.equal(
 console.log(
   "PASS activity ACL, blocks, sources, deduplication, updates, friends, limit",
 );
+
+const stable = structuredClone(account);
+stable.people[0].public_id = "stable-account";
+const prior = activity(stable, [item]);
+stable.people[0].username = "renamed";
+stable.people[0].name = "Updated name";
+const after = activity(stable, [item], prior.history);
+assert.equal(after.notify, false);
+assert.equal(after.rows.length, 1);
+assert.equal(after.rows[0].name, "Updated name");
+console.log("PASS rename keeps feed identity");

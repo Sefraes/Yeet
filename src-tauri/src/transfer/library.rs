@@ -18,6 +18,7 @@ use std::{collections::BTreeSet, path::Path};
 use tokio::sync::Semaphore;
 
 mod cloud;
+mod games;
 mod preview;
 mod queue;
 pub(crate) use queue::Item;
@@ -171,6 +172,7 @@ impl Library {
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS upgrades(version INTEGER PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS game_installs(job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,trusted INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS wishes(id TEXT PRIMARY KEY,folder TEXT,paused INT DEFAULT 0);
  CREATE TABLE IF NOT EXISTS totals(day TEXT PRIMARY KEY,sent INTEGER,received INTEGER,dirty INT);
  CREATE TABLE IF NOT EXISTS counted(key TEXT PRIMARY KEY);
@@ -374,11 +376,15 @@ impl App {
     pub fn publish(&self, path: PathBuf, audience: Vec<String>) -> ResultOf {
         self.create_offer(path, audience, false).map(|_| ())
     }
-    fn create_offer(
+    fn create_offer(&self, path: PathBuf, audience: Vec<String>, managed: bool) -> ResultOf<Offer> {
+        self.make_offer(path, audience, managed, None)
+    }
+    fn make_offer(
         &self,
         path: PathBuf,
         mut audience: Vec<String>,
         managed: bool,
+        game: Option<games::Game>,
     ) -> ResultOf<Offer> {
         let _permit = self
             .library
@@ -420,7 +426,7 @@ impl App {
         if audience.is_empty() {
             return Err("Выберите друзей".into());
         }
-        let manifest = Manifest {
+        let mut manifest = Manifest {
             nonce: managed.then(|| format!("{:032x}", rand::random::<u128>())),
             author: ep.id().to_string(),
             audience,
@@ -432,6 +438,15 @@ impl App {
             files: self.library.scan(&root)?,
         };
         manifest.validate()?;
+        if let Some(game) = game {
+            game.validate(&manifest)?;
+            // Keep the signed, opaque nonce readable by 0.9.4 clients.
+            manifest.nonce = Some(format!(
+                "game1:{:032x}:{}",
+                rand::random::<u128>(),
+                serde_json::to_string(&game)?
+            ));
+        }
         let signature = ep
             .secret_key()
             .sign(&manifest.message()?)

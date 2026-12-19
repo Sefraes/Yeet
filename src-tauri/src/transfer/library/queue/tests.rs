@@ -651,3 +651,103 @@ async fn remote_preview_ranges_and_cancel() -> ResultOf {
     shutdown(&[&a, &b]).await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chat_receipts_and_game_install() -> ResultOf {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let lookup = MemoryLookup::new();
+    let a = node(dir, "a", &lookup).await?;
+    let b = node(dir, "b", &lookup).await?;
+    pair(&a, &b)?;
+    let ticket = 1 << 41;
+    a.chat(key(&b), "Тест".into(), ticket, false).await?;
+    assert!(!a.messages(&key(&b))?[0].read);
+    b.mark_read(key(&a), vec![ticket + 1]).await?;
+    assert!(!a.messages(&key(&b))?[0].read);
+    b.mark_read(key(&a), vec![ticket]).await?;
+    assert!(a.messages(&key(&b))?[0].read);
+    let old: Message = serde_json::from_str(r#"{"key":12,"mine":true,"text":"legacy","time":42}"#)?;
+    assert!(!old.read && !old.receipt && !old.unconfirmed);
+    let root = dir.join("sample");
+    fs::create_dir(&root)?;
+    fs::write(root.join("test.exe"), b"inert file")?;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut game = serde_json::json!({"title":"sample","version":"1.0.0","description":"test","cover":STANDARD.encode(include_bytes!("../../../avatar-test.jpg")),"executable":"../test.exe","platform":std::env::consts::OS});
+    assert!(
+        a.make_offer(
+            root.clone(),
+            vec![],
+            true,
+            Some(serde_json::from_value(game.clone())?)
+        )
+        .is_err()
+    );
+    game["executable"] = "test.exe".into();
+    let offer = a.make_offer(
+        root.clone(),
+        vec![],
+        true,
+        Some(serde_json::from_value(game.clone())?),
+    )?;
+    let id = offer.id();
+    let snapshot = serde_json::json!({"items":[{"id":id,"author":key(&a),"title":"sample","description":"","visibility":"friends","folder":true,"size":10,"seen":1,"audience":[],"readers":[key(&b)],"sources":[key(&a)]}]});
+    for app in [&a, &b] {
+        app.library
+            .apply_cloud(&snapshot, &serde_json::Value::Null)?;
+    }
+    b.refresh_catalog(&key(&a)).await?;
+    assert!(
+        b.game_action(&id, "install", Some(b.dir.to_string_lossy().into()), |_| {
+            false
+        })
+        .is_err()
+    );
+    b.game_action(&id, "install", Some(dir.to_string_lossy().into()), |_| {
+        false
+    })?;
+    let task = b.library.claim()?.unwrap();
+    assert!(b.download(&task).await?);
+    assert!(b.library_items()?[0].installed);
+    game["version"] = "1.1.0".into();
+    let next = a.make_offer(root, vec![], true, Some(serde_json::from_value(game)?))?;
+    let mut both = snapshot.clone();
+    let mut card = both["items"][0].clone();
+    card["id"] = next.id().into();
+    both["items"].as_array_mut().unwrap().push(card);
+    for app in [&a, &b] {
+        app.library.apply_cloud(&both, &snapshot)?;
+    }
+    b.refresh_catalog(&key(&a)).await?;
+    assert_eq!(
+        b.library_items()?
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap()
+            .update,
+        Some(next.id())
+    );
+    b.game_action(
+        &next.id(),
+        "install",
+        Some(dir.to_string_lossy().into()),
+        |_| false,
+    )?;
+    let upgrade = b.library.claim()?.unwrap();
+    assert!(b.download(&upgrade).await?);
+    assert_ne!(task.folder, upgrade.folder);
+    b.game_action(&next.id(), "verify", None, |_| false)?;
+    b.game_action(&id, "verify", None, |_| false)?;
+    assert!(b.game_action(&id, "launch", None, |_| false).is_err());
+    let file = task.folder.join("sample/test.exe");
+    fs::write(&file, b"tamper")?;
+    assert!(b.game_action(&id, "verify", None, |_| false).is_err());
+    assert!(b.game_action(&id, "launch", None, |_| true).is_err());
+    fs::write(&file, b"inert file")?;
+    let extra = task.folder.join("sample/user.txt");
+    fs::write(&extra, b"keep")?;
+    b.game_action(&id, "remove", None, |_| true)?;
+    assert!(extra.exists() && !file.exists());
+    shutdown(&[&a, &b]).await;
+    Ok(())
+}

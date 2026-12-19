@@ -1,5 +1,5 @@
 import { shareLink } from "../links/publication.js";
-import { useState } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -19,6 +19,16 @@ import {
 import { unit, Kind } from "./FileInfo";
 
 export type LibraryItem = {
+  game?: {
+    title: string;
+    description: string;
+    cover: string;
+    version: string;
+    platform: string;
+    executable: string;
+  };
+  installed?: boolean;
+  update?: string;
   id: string;
   name: string;
   folder: boolean;
@@ -252,6 +262,19 @@ export function Disk({
   folder: string;
 }) {
   const [query, filter] = useState("");
+  const [menu, context] = useState<{ x: number; y: number; id: string }>();
+  useEffect(() => {
+    if (!menu) return;
+    const dismiss = () => context(undefined);
+    window.addEventListener("click", dismiss);
+    window.addEventListener("blur", dismiss);
+    window.addEventListener("keydown", dismiss);
+    return () => {
+      window.removeEventListener("click", dismiss);
+      window.removeEventListener("blur", dismiss);
+      window.removeEventListener("keydown", dismiss);
+    };
+  }, [menu]);
   const isLink = /^(yeet|https):/i.test(query.trim());
   function act(id: string, action: string, enabled = false) {
     invoke("library_action", { id, action, seed: enabled })
@@ -268,143 +291,206 @@ export function Disk({
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
+  if (!downloads) rows.sort((a, b) => Number(!!b.owned) - Number(!!a.owned));
+  const selected = rows.find((i) => i.id === menu?.id);
   return (
     <>
-      <div className="line history-tools">
-        <label className="searchbox">
-          <Search />
-          <input
-            placeholder="Файл, друг или ссылка YEET"
-            value={query}
-            onChange={(e) => filter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && isLink && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                link(query);
+      {selected && menu && (
+        <div className="friend-menu" style={{ left: menu.x, top: menu.y }}>
+          {selected.available && (
+            <button onClick={() => inspect(selected)}>
+              <Eye />
+              Открыть публикацию
+            </button>
+          )}
+          {selected.owned && (
+            <button onClick={() => edit(selected)}>
+              <Settings2 />
+              Настроить доступ
+            </button>
+          )}
+          {selected.managed && selected.available && (
+            <button
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(shareLink(selected.id))
+                  .then(() => say("Ссылка скопирована"))
+                  .catch(() => say("Не удалось скопировать ссылку"))
               }
-            }}
-          />
-        </label>
-        {!downloads && (
-          <button className="primary" onClick={publish}>
-            <Plus />
-            Опубликовать
+            >
+              <Link2 />
+              Скопировать ссылку
+            </button>
+          )}
+          <button
+            onClick={() =>
+              navigator.clipboard
+                .writeText(selected.name)
+                .catch(() => say("Не удалось скопировать имя"))
+            }
+          >
+            <Files />
+            Скопировать имя
           </button>
-        )}
-      </div>
+        </div>
+      )}
+      {!downloads && (
+        <div className="line history-tools">
+          <label className="searchbox">
+            <Search />
+            <input
+              placeholder="Файл, друг или ссылка YEET"
+              value={query}
+              onChange={(e) => filter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && isLink && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  link(query);
+                }
+              }}
+            />
+          </label>
+          {!downloads && (
+            <button className="primary" onClick={publish}>
+              <Plus />
+              Опубликовать
+            </button>
+          )}
+        </div>
+      )}
       {!downloads && isLink && (
         <button onClick={() => link(query)}>Открыть ссылку</button>
       )}
-      {rows.map((x) => {
+      {rows.map((x, index) => {
         const local = ["shared", "done"].includes(x.status);
         const paused = ["paused", "error", "waiting", "cancelled"].includes(
           x.status,
         );
         return (
-          <div key={x.id} className="row line disk">
-            <span className="file">
-              {x.folder ? <FolderOpen /> : <Kind file={x.name} />}
-            </span>
-            <div>
-              <b title={x.name}>{x.name}</b>
-              <small>
-                {friends[x.author] ? friends[x.author] + " · " : ""}
-                {!local && x.status ? unit(x.done) + " / " : ""}
-                {unit(x.size)} ·{" "}
-                {labels[x.status] ||
-                  (x.sources
-                    ? "Источников в сети: " + x.sources
-                    : "Источники офлайн")}
-              </small>
-              {x.description && (
-                <small title={x.description}>{x.description}</small>
+          <Fragment key={x.id}>
+            {!downloads &&
+              (index === 0 || !!rows[index - 1].owned !== !!x.owned) && (
+                <h3>{x.owned ? "Мои публикации" : "Публикации друзей"}</h3>
               )}
-              {x.managed && x.status && (
+            <div
+              className="row line disk"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                context({
+                  id: x.id,
+                  x: Math.min(innerWidth - 264, e.clientX),
+                  y: Math.min(innerHeight - 201, e.clientY),
+                });
+              }}
+            >
+              <span className="file">
+                {x.folder ? <FolderOpen /> : <Kind file={x.name} />}
+              </span>
+              <div>
+                <b title={x.name}>{x.name}</b>
                 <small>
-                  {x.available
-                    ? "Источников в сети: " + x.sources
-                    : "Публикация недоступна"}
+                  {friends[x.author] ? friends[x.author] + " · " : ""}
+                  {!local && x.status ? unit(x.done) + " / " : ""}
+                  {unit(x.size)} · {labels[x.status] || "Публикация"} ·
+                  Источников в сети: {x.sources}
                 </small>
+                {x.description && (
+                  <small title={x.description}>{x.description}</small>
+                )}
+                {x.managed && !x.available && (
+                  <small>Публикация недоступна</small>
+                )}
+                {x.error && <small className="error">{x.error}</small>}
+                {x.status && !local && (
+                  <progress value={x.done} max={x.size || 1} />
+                )}
+              </div>
+              {!x.owned && !x.folder && x.available && !local && (
+                <button title="Предпросмотр" onClick={() => inspect(x)}>
+                  <Eye />
+                </button>
               )}
-              {x.error && <small className="error">{x.error}</small>}
-              {x.status && !local && (
-                <progress value={x.done} max={x.size || 1} />
+              {x.managed && x.available && (
+                <button
+                  title="Скопировать ссылку"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(shareLink(x.id))
+                      .then(() => say("Ссылка скопирована"))
+                      .catch(() => say("Не удалось скопировать ссылку"))
+                  }
+                >
+                  <Link2 />
+                </button>
+              )}
+              {x.owned && (
+                <button title="Изменить публикацию" onClick={() => edit(x)}>
+                  <Settings2 />
+                </button>
+              )}
+              {local && x.partial ? (
+                <small>Часть папки</small>
+              ) : local ? (
+                <button
+                  disabled={x.managed && !x.available}
+                  onClick={() => act(x.id, "seed", !x.seed)}
+                  title="Управление раздачей на этом устройстве"
+                >
+                  {x.seed ? <Pause /> : <Play />}
+                  {x.seed
+                    ? "Остановить"
+                    : x.status === "done"
+                      ? "Стать источником"
+                      : "Раздавать"}
+                </button>
+              ) : !x.status ? (
+                <button
+                  onClick={() =>
+                    x.folder ? inspect(x) : act(x.id, "download")
+                  }
+                >
+                  <ArrowDownToLine />
+                  {x.game
+                    ? "Игра"
+                    : x.folder
+                      ? "Выбрать"
+                      : x.sources
+                        ? "Скачать"
+                        : "В очередь"}
+                </button>
+              ) : (
+                <>
+                  {x.status !== "cancelled" && (
+                    <button
+                      title="Отменить"
+                      onClick={() => act(x.id, "cancel")}
+                    >
+                      <X />
+                    </button>
+                  )}
+                  {paused && (
+                    <button
+                      title="Продолжить"
+                      onClick={() => act(x.id, "resume")}
+                    >
+                      <Play />
+                    </button>
+                  )}
+                  {(!paused || x.status === "waiting") && (
+                    <button
+                      title="Приостановить"
+                      onClick={() => act(x.id, "pause")}
+                    >
+                      <Pause />
+                    </button>
+                  )}
+                </>
               )}
             </div>
-            {!x.owned && !x.folder && x.available && !local && (
-              <button title="Предпросмотр" onClick={() => inspect(x)}>
-                <Eye />
-              </button>
-            )}
-            {x.managed && x.available && (
-              <button
-                title="Скопировать ссылку"
-                onClick={() =>
-                  navigator.clipboard
-                    .writeText(shareLink(x.id))
-                    .then(() => say("Ссылка скопирована"))
-                    .catch(() => say("Не удалось скопировать ссылку"))
-                }
-              >
-                <Link2 />
-              </button>
-            )}
-            {x.owned && (
-              <button title="Изменить публикацию" onClick={() => edit(x)}>
-                <Settings2 />
-              </button>
-            )}
-            {local && x.partial ? (
-              <small>Часть папки</small>
-            ) : local ? (
-              <button
-                disabled={x.managed && !x.available}
-                onClick={() => act(x.id, "seed", !x.seed)}
-                title="Управление раздачей на этом устройстве"
-              >
-                {x.seed ? <Pause /> : <Play />}
-                {x.seed
-                  ? "Остановить"
-                  : x.status === "done"
-                    ? "Стать источником"
-                    : "Раздавать"}
-              </button>
-            ) : !x.status ? (
-              <button
-                onClick={() => (x.folder ? inspect(x) : act(x.id, "download"))}
-              >
-                <ArrowDownToLine />
-                {x.folder ? "Выбрать" : x.sources ? "Скачать" : "В очередь"}
-              </button>
-            ) : (
-              <>
-                {x.status !== "cancelled" && (
-                  <button title="Отменить" onClick={() => act(x.id, "cancel")}>
-                    <X />
-                  </button>
-                )}
-                {paused && (
-                  <button
-                    title="Продолжить"
-                    onClick={() => act(x.id, "resume")}
-                  >
-                    <Play />
-                  </button>
-                )}
-                {(!paused || x.status === "waiting") && (
-                  <button
-                    title="Приостановить"
-                    onClick={() => act(x.id, "pause")}
-                  >
-                    <Pause />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          </Fragment>
         );
       })}
-      {!rows.length && (
+      {!downloads && !rows.length && (
         <div className="empty">
           <HardDrive />
           {query
@@ -414,7 +500,9 @@ export function Disk({
               : "Здесь появятся ваши публикации и файлы друзей"}
         </div>
       )}
-      {downloads && <small className="location">{folder}</small>}
+      {downloads && !!rows.length && (
+        <small className="location">{folder}</small>
+      )}
     </>
   );
 }

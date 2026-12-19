@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PublicationPreview } from "./Contents";
+import { unit } from "./FileInfo";
 import { activity, type History } from "./feed";
 import type { Account } from "./Accounts";
 import type { View } from "./main";
@@ -11,7 +13,7 @@ export function useFeed(
   items: LibraryItem[],
   say: (s: string) => void,
 ) {
-  const key = "feed-" + account.username;
+  const key = "feed-" + (account.public_id || account.username);
   const last = useRef<{ key: string; history: History } | null>(null);
   const [enabled, toggle] = useState(localStorage.yeetFeed !== "off");
   const result = useMemo(() => {
@@ -70,11 +72,16 @@ const events = {
 type Feed = ReturnType<typeof useFeed>;
 export function FriendsFeed({
   feed,
+  items,
+  portrait,
   open,
 }: {
   feed: Feed;
+  items: LibraryItem[];
+  portrait: (r: Feed["rows"][number]) => React.ReactNode;
   open: (r: Feed["rows"][number]) => void;
 }) {
+  const [expanded, expand] = useState("");
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     const t = setInterval(() => tick(Date.now()), 30000);
@@ -82,7 +89,6 @@ export function FriendsFeed({
   }, []);
   return (
     <>
-      <h2>Активность друзей</h2>
       <button
         role="switch"
         className="participation"
@@ -94,6 +100,7 @@ export function FriendsFeed({
       </button>
       {!feed.rows.length && <small>Новых событий пока нет</small>}
       {feed.rows.map((row) => {
+        const item = items.find((i) => i.id === row.id);
         const [label, Icon] = events[row.kind];
         const m = Math.max(0, Math.floor((now - row.time) / 60000));
         const age =
@@ -105,18 +112,41 @@ export function FriendsFeed({
                 ? Math.floor(m / 60) + " ч назад"
                 : Math.floor(m / 1440) + " дн назад";
         return (
-          <button
-            key={row.key}
-            className="friend-event"
-            onClick={() => open(row)}
-          >
-            <Icon />
-            <span>
-              {row.name} · {label}
-              {row.title && <small>{row.title}</small>}
-            </span>
-            <small>{age}</small>
-          </button>
+          <article className="news" key={row.key}>
+            <div className="line">
+              {portrait(row)}
+              <strong>{row.name}</strong>
+              <small>{age}</small>
+            </div>
+            <p>
+              <Icon size={15} /> {label}
+              {row.title ? " · " + row.title : ""}
+            </p>
+            {item?.game && (
+              <img
+                className="artwork"
+                src={"data:image/jpeg;base64," + item.game.cover}
+                alt={item.game.title}
+              />
+            )}
+            {item?.description && <p>{item.description}</p>}
+            {item && expanded === row.key && (
+              <PublicationPreview item={item} close={() => expand("")} />
+            )}
+            <div className="controls">
+              {item && (
+                <small>
+                  {unit(item.size)} · Источников в сети: {item.sources}
+                </small>
+              )}
+              {item && expanded !== row.key && (
+                <button onClick={() => expand(row.key)}>Превью</button>
+              )}
+              <button onClick={() => open(row)}>
+                {item ? "Открыть публикацию" : "Профиль"}
+              </button>
+            </div>
+          </article>
         );
       })}
     </>

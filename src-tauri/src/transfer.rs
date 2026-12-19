@@ -57,6 +57,7 @@ pub struct View {
     pub restrictions: BTreeMap<String, Vec<String>>,
     pub drive: serde_json::Value,
     pub received_message: u64,
+    pub chat_revision: u64,
     pub upload_rate: u64,
     pub updating_blocked: bool,
     pub session_ready: bool,
@@ -128,7 +129,13 @@ impl App {
     fn contact_key(v: &View, id: &str) -> String {
         v.account
             .group(id)
-            .map(|p| format!("@{}", p.username))
+            .map(|p| {
+                if p.public_id.is_empty() {
+                    format!("@{}", p.username)
+                } else {
+                    format!("user:{}", p.public_id)
+                }
+            })
             .unwrap_or_else(|| id.to_owned())
     }
     fn restricted(&self, id: &str, kind: &str) -> bool {
@@ -668,7 +675,7 @@ impl App {
         let n = timeout(Duration::from_secs(10), rx.read_u16()).await??;
         if n == 0 {
             let kind = timeout(Duration::from_secs(5), rx.read_u8()).await??;
-            if kind == 2 || kind == 3 {
+            if (2..=5).contains(&kind) {
                 return timeout(Duration::from_secs(12), async {
                     if kind == 2 {
                         tx.write_all(&[2]).await?;
@@ -691,14 +698,31 @@ impl App {
                             tx.write_all(&[flag + 1]).await?;
                             tx.write_all(&photo).await?
                         }
-                    } else {
-                        let text = String::from_utf8(rx.read_to_end(8192).await?)?;
-                        if self.restricted(&id, "chat") {
-                            tx.write_all(&[0]).await?;
-                        } else {
-                            self.record(&id, text, false)?;
-                            tx.write_all(&[3]).await?;
+                    } else if self.restricted(&id, "chat") {
+                        tx.write_all(&[0]).await?;
+                    } else if kind == 5 {
+                        let bytes = rx.read_to_end(4000).await?;
+                        if bytes.len() % 8 != 0 {
+                            return Err("Некорректная квитанция".into());
                         }
+                        let keys = bytes
+                            .chunks_exact(8)
+                            .map(|p| u64::from_be_bytes(p.try_into().unwrap()))
+                            .collect::<Vec<_>>();
+                        self.confirm(&id, &keys, true, true)?;
+                        tx.write_all(&[5]).await?;
+                    } else {
+                        let key = if kind == 4 {
+                            rx.read_u64().await?
+                        } else {
+                            rand::random::<u32>() as u64
+                        };
+                        if kind == 4 && !(1 << 32..1 << 53).contains(&key) {
+                            return Err("ID сообщения".into());
+                        }
+                        let text = String::from_utf8(rx.read_to_end(8192).await?)?;
+                        self.record(&id, text, false, key, kind == 4)?;
+                        tx.write_all(&[kind]).await?;
                     }
                     tx.finish()?;
                     let _ = tx.stopped().await;
@@ -987,7 +1011,12 @@ mod tests {
                 b.contact(ea.id().to_string(), Some("Alice".into()))?;
             }
             if phase == 2 {
-                a.deliver(&ea, addr.clone(), &id, "Привет!".into()).await?;
+                for _ in 0..2 {
+                    a.deliver(&ea, addr.clone(), &id, "Привет!".into(), 1 << 40)
+                        .await?;
+                }
+                assert_eq!(b.messages(&ea.id().to_string())?.len(), 1);
+                assert!(!a.messages(&id)?[0].unconfirmed);
                 assert_eq!(b.messages(&ea.id().to_string())?[0].text, "Привет!");
                 assert!(a.messages(&id)?[0].mine);
                 let jpeg = include_bytes!("avatar-test.jpg");
@@ -1083,6 +1112,14 @@ mod tests {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     key: u64,
+    #[serde(default)]
+    read: bool,
+    #[serde(default)]
+    unconfirmed: bool,
+    #[serde(default)]
+    receipt: bool,
+    #[serde(default, skip_deserializing)]
+    peer: String,
     mine: bool,
     text: String,
     time: u64,
@@ -1159,14 +1196,23 @@ impl App {
         self.friend(id)?;
         history(&self.dir, id)
     }
-    fn record(&self, id: &str, text: String, mine: bool) -> ResultOf {
+    fn record(&self, id: &str, text: String, mine: bool, key: u64, receipt: bool) -> ResultOf {
         if text.trim().is_empty() || text.len() > 8192 {
             return Err("Длина сообщения".into());
         }
         let _guard = self.social.lock().unwrap();
         let mut rows = self.messages(id)?;
-        let key = rand::random::<u32>() as u64;
+        if let Some(old) = rows.iter().find(|m| m.key == key && m.mine == mine) {
+            if old.text != text {
+                return Err("Повтор ID".into());
+            }
+            return Ok(());
+        }
         rows.push(Message {
+            read: false,
+            receipt,
+            unconfirmed: mine,
+            peer: String::new(),
             key,
             text,
             mine,
@@ -1186,9 +1232,66 @@ impl App {
         if !mine {
             v.received_message = key;
         }
-        v.online.insert(id.into(), true);
+        if !mine {
+            v.online.insert(id.into(), true);
+        }
         self.changed.notify_one();
         Ok(())
+    }
+    fn confirm(&self, id: &str, keys: &[u64], mine: bool, read: bool) -> ResultOf {
+        let _guard = self.social.lock().unwrap();
+        let mut rows = self.messages(id)?;
+        let mut dirty = false;
+        for m in &mut rows {
+            if m.mine == mine
+                && m.receipt
+                && keys.contains(&m.key)
+                && (m.unconfirmed || read && !m.read)
+            {
+                m.unconfirmed = false;
+                m.read |= read;
+                dirty = true;
+            }
+        }
+        if dirty {
+            save(
+                self.dir.join("chats").join(format!("{id}.json")),
+                &serde_json::to_vec(&rows)?,
+            )?;
+            self.view.lock().unwrap().chat_revision += 1;
+            self.changed.notify_one();
+        }
+        Ok(())
+    }
+    pub async fn mark_read(&self, id: String, keys: Vec<u64>) -> ResultOf {
+        let keys: Vec<_> = self
+            .messages(&id)?
+            .iter()
+            .filter(|m| !m.mine && m.receipt && !m.read && keys.contains(&m.key))
+            .map(|m| m.key)
+            .collect();
+        if keys.is_empty() || self.restricted(&id, "chat") {
+            return Ok(());
+        }
+        timeout(Duration::from_secs(15), async {
+            let conn = self
+                .connect(
+                    self.endpoint.get().ok_or("Сеть")?,
+                    id.parse::<iroh::EndpointId>()?.into(),
+                )
+                .await?;
+            let (mut tx, mut rx) = conn.open_bi().await?;
+            tx.write_all(&[0, 0, 5]).await?;
+            for key in &keys {
+                tx.write_all(&key.to_be_bytes()).await?;
+            }
+            tx.finish()?;
+            if rx.read_u8().await? != 5 {
+                return Err("Нет подтверждения".into());
+            }
+            self.confirm(&id, &keys, false, true)
+        })
+        .await?
     }
     pub fn conversation(&self, id: &str) -> ResultOf<Vec<Message>> {
         let ids = self
@@ -1201,36 +1304,59 @@ impl App {
             .unwrap_or_else(|| vec![id.to_string()]);
         let mut rows = vec![];
         for peer in ids {
-            rows.extend(self.messages(&peer)?);
+            rows.extend(self.messages(&peer)?.into_iter().map(|mut m| {
+                m.peer = peer.clone();
+                m
+            }));
         }
         rows.sort_by_key(|r| r.time);
         Ok(rows)
     }
-    pub async fn chat(&self, id: String, text: String) -> ResultOf {
-        let id = self.preferred(&id);
+    pub async fn chat(&self, id: String, text: String, key: u64, retry: bool) -> ResultOf {
+        if !(1 << 32..1 << 53).contains(&key) {
+            return Err("ID сообщения".into());
+        }
+        let id = if retry { id } else { self.preferred(&id) };
         self.friend(&id)?;
         let addr = id.parse::<iroh::EndpointId>()?.into();
-        self.deliver(self.endpoint.get().ok_or("Сеть")?, addr, &id, text)
+        self.deliver(self.endpoint.get().ok_or("Сеть")?, addr, &id, text, key)
             .await
     }
-    async fn deliver(&self, ep: &Endpoint, addr: EndpointAddr, id: &str, text: String) -> ResultOf {
-        if text.trim().is_empty() || text.len() > 8192 {
-            return Err("Длина сообщения".into());
-        }
+    async fn deliver(
+        &self,
+        ep: &Endpoint,
+        addr: EndpointAddr,
+        id: &str,
+        text: String,
+        key: u64,
+    ) -> ResultOf {
+        self.record(id, text.clone(), true, key, true)?;
         timeout(Duration::from_secs(32), async {
-            let c = self.connect(ep, addr).await?;
+            let c = self.connect(ep, addr.clone()).await?;
             let (mut tx, mut rx) = c.open_bi().await?;
-            tx.write_all(&[0, 0, 3]).await?;
+            tx.write_all(&[0, 0, 4]).await?;
+            tx.write_all(&key.to_be_bytes()).await?;
             tx.write_all(text.as_bytes()).await?;
             tx.finish()?;
             let ack = rx.read_u8().await?;
             if ack == 0 {
                 return Err("Друг ограничил приём сообщений".into());
             }
-            if ack != 3 {
+            if ack == 1 {
+                // Older peers explicitly answer unknown frame types as probes.
+                // Never fall back on timeout: the packet may already be stored.
+                let legacy = self.connect(ep, addr).await?;
+                let (mut tx, mut rx) = legacy.open_bi().await?;
+                tx.write_all(&[0, 0, 3]).await?;
+                tx.write_all(text.as_bytes()).await?;
+                tx.finish()?;
+                if rx.read_u8().await? != 3 {
+                    return Err("Нет подтверждения доставки".into());
+                }
+            } else if ack != 4 {
                 return Err("Обновите Yeet".into());
             }
-            self.record(id, text, true)
+            self.confirm(id, &[key], true, false)
         })
         .await?
     }

@@ -14,6 +14,8 @@ const VAULT_ERROR: &str = "Не удалось открыть защищённо
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Person {
+    #[serde(default)]
+    pub public_id: String,
     pub username: String,
     pub name: String,
     pub relation: String,
@@ -22,6 +24,8 @@ pub struct Person {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Account {
+    pub public_id: String,
+    pub rename_after: Option<String>,
     pub configured: bool,
     pub signed: bool,
     pub offline: bool,
@@ -196,6 +200,9 @@ impl Accounts {
             (429, _) | (_, "rate_limit") => "Слишком много попыток. Попробуйте позже.",
             (_, "not_found") => "Пользователь не найден.",
             (_, "cooldown") => "Повторную заявку можно отправить через сутки.",
+            _ if msg == "rename_cooldown" => "Имя пользователя можно менять раз в 7 дней.",
+            _ if msg == "name_reserved" => "Имя временно зарезервировано прежним владельцем.",
+            _ if msg == "immutable_username" => "На сервере ещё не включена смена имени.",
             (_, "23505") => "Это имя уже занято. Выберите другое.",
             (_, "23514") => "Проверьте имя и отображаемое имя.",
             (_, "email_not_confirmed") => "Подтвердите адрес электронной почты.",
@@ -251,6 +258,34 @@ impl App {
         let mut v = self.view.lock().unwrap();
         if v.account == new {
             return Ok(());
+        }
+        let mut rules = v.restrictions.clone();
+        for p in &new.people {
+            if p.public_id.is_empty() || p.relation != "friend" {
+                continue;
+            }
+            // Migrate old per-handle rules while the previous directory is available.
+            let previous = p
+                .devices
+                .iter()
+                .find_map(|id| v.account.group(id))
+                .unwrap_or(p);
+            for nick in [&previous.username, &p.username] {
+                if let Some(denied) = rules.remove(&format!("@{nick}")) {
+                    let entry = rules.entry(format!("user:{}", p.public_id)).or_default();
+                    entry.extend(denied);
+                    entry.sort();
+                    entry.dedup();
+                }
+            }
+        }
+        if rules != v.restrictions {
+            save(
+                self.dir.join("restrictions.json"),
+                &serde_json::to_vec(&rules).unwrap(),
+            )
+            .map_err(|_| "Не удалось сохранить ограничения")?;
+            v.restrictions = rules;
         }
         let before = v.account.devices();
         let after = new.devices();
@@ -564,6 +599,29 @@ impl App {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn rename_keeps_restrictions_and_history() -> ResultOf {
+        let dir = tempfile::tempdir()?;
+        let app = App::new(dir.path().join("me"), dir.path().join("downloads"))?;
+        let device = SecretKey::from_bytes(&[88; 32]).public().to_string();
+        let mut directory: Account = serde_json::from_value(json!({
+            "people":[{"username":"old","name":"A","relation":"friend","devices":[device]}]
+        }))?;
+        app.apply_directory(directory.clone())?;
+        app.record(&device, "history".into(), false, 1, false)?;
+        app.permission(&device, "chat".into(), false)?;
+        directory.people[0].public_id = "same-account".into();
+        directory.people[0].username = "renamed".into();
+        app.apply_directory(directory.clone())?;
+        assert!(app.restricted(&device, "chat"));
+        assert!(!app.restricted(&device, "files"));
+        assert_eq!(app.conversation(&device)?[0].text, "history");
+        directory.people[0].username = "another".into();
+        app.apply_directory(directory)?;
+        assert!(app.restricted(&device, "chat"));
+        Ok(())
+    }
 
     #[test]
     fn username_rules() {

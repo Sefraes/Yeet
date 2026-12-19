@@ -6,6 +6,9 @@ use tokio::task::JoinSet;
 
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Item {
+    game: Option<games::Game>,
+    installed: bool,
+    update: Option<String>,
     source_ids: Vec<String>,
     partial: bool,
     description: String,
@@ -31,6 +34,7 @@ impl Item {
         let m = &o.manifest;
         Self {
             id: o.id(),
+            game: m.game(),
             managed: m.nonce.is_some(),
             available: true,
             name: m.name.clone(),
@@ -242,7 +246,7 @@ impl App {
         }
         let db = self.library.db.lock().unwrap();
         let mut stmt = db.prepare(
-            "SELECT id,status,done,error,seed,body,bytes FROM jobs LEFT JOIN selections ON job=id",
+            "SELECT id,status,done,error,seed,body,bytes,exists(select 1 from game_installs g where g.job=jobs.id) FROM jobs LEFT JOIN selections ON job=id",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -253,6 +257,7 @@ impl App {
                 }
             };
             item.status = row.get(1)?;
+            item.installed = row.get::<_, bool>(7)? && item.status == "done";
             item.done = row.get(2)?;
             item.error = row.get(3)?;
             item.seed = row.get(4)?;
@@ -337,6 +342,36 @@ impl App {
             true
         });
         let mut items: Vec<_> = list.into_values().collect();
+        let mut latest = BTreeMap::new();
+        for item in &items {
+            if let Some(game) = &item.game
+                && item.available
+                && item.status.is_empty()
+            {
+                let key = (
+                    item.author.clone(),
+                    game.title.clone(),
+                    game.platform.clone(),
+                );
+                let version = semver::Version::parse(&game.version)?;
+                if latest.get(&key).is_none_or(|(v, _)| v < &version) {
+                    latest.insert(key, (version, item.id.clone()));
+                }
+            }
+        }
+        for item in &mut items {
+            if let Some(game) = &item.game
+                && item.installed
+                && let Some((v, id)) = latest.get(&(
+                    item.author.clone(),
+                    game.title.clone(),
+                    game.platform.clone(),
+                ))
+                && v > &semver::Version::parse(&game.version)?
+            {
+                item.update = Some(id.clone());
+            }
+        }
         items.sort_by_key(|i| std::cmp::Reverse(i.seen));
         Ok(items)
     }

@@ -22,9 +22,11 @@ export function activity(
       p.username !== account.username &&
       !account.blocked.includes(p.username),
   );
-  const people = new Map(friends.map((p) => [p.username, p]));
+  const people = new Map(friends.map((p) => [p.public_id || p.username, p]));
   const owner = new Map(
-    friends.flatMap((p) => p.devices.map((d) => [d, p.username] as const)),
+    friends.flatMap((p) =>
+      p.devices.map((d) => [d, p.public_id || p.username] as const),
+    ),
   );
   const visible = items.filter(
     (i) =>
